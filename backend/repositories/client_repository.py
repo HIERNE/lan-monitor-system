@@ -6,7 +6,7 @@ Các hàm đọc tự mượn kết nối từ pool.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from backend.database.db_connection import query_all, query_one, transaction
 from backend.repositories.utils import parse_ts, to_int, to_text, utcnow
@@ -79,6 +79,10 @@ class ClientRepository:
 
     def mark_offline(self, cur, client_id: str, last_seen: datetime | None) -> bool:
         """Chỉ đặt Offline nếu DB không có last_seen mới hơn (tránh đè khi Agent vừa kết nối lại)."""
+        if last_seen is not None:
+            # DB lưu DATETIME(3) (đã làm tròn mili-giây): làm tròn LÊN để không nhỏ hơn giá trị đã lưu
+            last_seen = last_seen.replace(microsecond=0) + timedelta(
+                milliseconds=(last_seen.microsecond + 999) // 1000)
         cur.execute(
             "UPDATE clients SET status = %s, updated_at = %s "
             "WHERE client_id = %s AND status <> %s "

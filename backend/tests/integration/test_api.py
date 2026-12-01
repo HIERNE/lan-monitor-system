@@ -1,0 +1,214 @@
+"""Kiểm thử REST API + WebSocket (TV4): TC-09, TC-11 và luồng lệnh qua Agent giả.
+
+Chạy uvicorn thật trong một thread (cổng ngẫu nhiên, TCP Server cổng ngẫu nhiên)
+nên không đụng vào Server đang chạy của bạn. Cần MySQL; không có thì tự bỏ qua.
+"""
+
+import json
+import os
+import socket
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from backend.database import db_connection as db
+from backend.database.init_db import init_db
+from backend.tests.sample_data import sample_monitor_data
+
+CLIENT_ID = "TEST:AA:BB:CC:00:00:01"
+
+
+class ApiTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import uvicorn
+            if not db.ping():
+                raise RuntimeError("ping thất bại")
+            init_db()
+        except Exception as exc:  # noqa: BLE001
+            raise unittest.SkipTest(f"Không chạy được test API: {exc}")
+
+        cls._old_tcp_port = os.environ.get("TCP_PORT")
+        os.environ["TCP_PORT"] = "0"
+        from backend.api.main import app
+
+        cls.app = app
+        config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
+        cls.server = uvicorn.Server(config)
+        cls.thread = threading.Thread(target=cls.server.run, daemon=True)
+        cls.thread.start()
+        deadline = time.time() + 10
+        while not cls.server.started and time.time() < deadline:
+            time.sleep(0.05)
+        if not cls.server.started:
+            raise unittest.SkipTest("uvicorn không khởi động được")
+        port = cls.server.servers[0].sockets[0].getsockname()[1]
+        cls.base = f"http://127.0.0.1:{port}"
+        cls.ws_url = f"ws://127.0.0.1:{port}/ws"
+        cls.tcp_port = app.state.runtime.server.bound_port
+
+    @classmethod
+    def tearDownClass(cls):
+        server = getattr(cls, "server", None)
+        if server is not None:
+            server.should_exit = True
+            cls.thread.join(timeout=10)
+        if getattr(cls, "_old_tcp_port", None) is None:
+            os.environ.pop("TCP_PORT", None)
+        else:
+            os.environ["TCP_PORT"] = cls._old_tcp_port
+
+    def setUp(self):
+        self._cleanup()
+
+    def tearDown(self):
+        self._cleanup()
+
+    def _cleanup(self):
+        with db.transaction() as cur:
+            cur.execute("DELETE FROM clients WHERE client_id LIKE 'TEST:%'")
+
+    # ---- tiện ích ----
+    def http(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read() or b"null")
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read() or b"null")
+
+    def connect_agent(self, **override):
+        sock = socket.create_connection(("127.0.0.1", self.tcp_port))
+        data = sample_monitor_data()
+        data.update(client_id=CLIENT_ID, mac_address=CLIENT_ID[5:])
+        data.update(override)
+        sock.sendall((json.dumps({"type": "monitor", "data": data}) + "\n").encode())
+        self.wait_for(lambda: self.http("GET", "/api/clients/" + urllib.parse.quote(CLIENT_ID))[0] == 200)
+        return sock
+
+    def wait_for(self, condition, timeout=5.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if condition():
+                return
+            time.sleep(0.1)
+        self.fail("điều kiện không đạt trong thời gian chờ")
+
+
+class TestRest(ApiTestCase):
+    def test_health(self):
+        status, body = self.http("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["database"])
+        self.assertEqual(body["status"], "ok")
+
+    def test_tc09_clients_and_metrics(self):
+        sock = self.connect_agent()
+        try:
+            cid = urllib.parse.quote(CLIENT_ID, safe="")
+            status, clients = self.http("GET", "/api/clients")
+            self.assertEqual(status, 200)
+            mine = [c for c in clients if c["client_id"] == CLIENT_ID][0]
+            self.assertEqual(mine["status"], "Online")
+            self.assertTrue(mine["last_seen"].endswith("Z"))
+
+            status, detail = self.http("GET", f"/api/clients/{cid}")
+            self.assertEqual((status, detail["hostname"]), (200, "PC-LAB-01"))
+
+            status, metrics = self.http("GET", f"/api/clients/{cid}/metrics?limit=5")
+            self.assertEqual(status, 200)
+            self.assertEqual(metrics[0]["cpu_usage"], 12.5)
+
+            status, _ = self.http("GET", f"/api/clients/{cid}/metrics?limit=100000")
+            self.assertEqual(status, 422)  # vượt giới hạn truy vấn
+
+            status, summary = self.http("GET", "/api/summary")
+            self.assertEqual(status, 200)
+            self.assertEqual(summary["total"], summary["online"] + summary["offline"])
+            status, _ = self.http("GET", "/api/clients?status=Online")
+            self.assertEqual(status, 200)
+            status, _ = self.http("GET", "/api/clients?status=bogus")
+            self.assertEqual(status, 422)
+        finally:
+            sock.close()
+
+    def test_unknown_client_is_404(self):
+        self.assertEqual(self.http("GET", "/api/clients/TEST:none")[0], 404)
+        self.assertEqual(self.http("GET", "/api/clients/TEST:none/metrics")[0], 404)
+        self.assertEqual(self.http("POST", "/api/clients/TEST:none/commands", {})[0], 404)
+
+    def test_disallowed_command_is_rejected(self):
+        sock = self.connect_agent()
+        try:
+            cid = urllib.parse.quote(CLIENT_ID, safe="")
+            status, _ = self.http("POST", f"/api/clients/{cid}/commands",
+                                  {"command_type": "SHUTDOWN"})
+            self.assertEqual(status, 422)
+        finally:
+            sock.close()
+
+    def test_command_to_offline_client_is_409_and_recorded(self):
+        sock = self.connect_agent()
+        sock.close()
+        cid = urllib.parse.quote(CLIENT_ID, safe="")
+        self.wait_for(lambda: self.http("GET", f"/api/clients/{cid}")[1]["status"] == "Offline")
+        status, body = self.http("POST", f"/api/clients/{cid}/commands", {"command_type": "PING_TEST"})
+        self.assertEqual(status, 409)
+        _, history = self.http("GET", f"/api/commands?client_id={cid}")
+        self.assertEqual(history[0]["status"], "FAILED")
+
+    def test_tc11_ping_test_roundtrip(self):
+        sock = self.connect_agent()
+        try:
+            cid = urllib.parse.quote(CLIENT_ID, safe="")
+            status, created = self.http("POST", f"/api/clients/{cid}/commands",
+                                        {"command_type": "PING_TEST"})
+            self.assertEqual((status, created["status"]), (202, "PENDING"))
+
+            sock.settimeout(5)
+            line = sock.makefile("rb").readline()
+            command = json.loads(line)
+            self.assertEqual(command["type"], "command")
+            self.assertEqual(command["data"]["command_type"], "PING_TEST")
+
+            reply = {"type": "command_result", "data": {
+                "client_id": CLIENT_ID, "command_id": command["data"]["command_id"],
+                "status": "SUCCESS", "result_message": "pong", "exit_code": 0}}
+            sock.sendall((json.dumps(reply) + "\n").encode())
+            self.wait_for(lambda: self.http("GET", "/api/commands/" + created["command_id"])[1]["status"] == "SUCCESS")
+            _, done = self.http("GET", "/api/commands/" + created["command_id"])
+            self.assertEqual((done["result_message"], done["exit_code"]), ("pong", 0))
+        finally:
+            sock.close()
+
+
+class TestWebSocket(ApiTestCase):
+    def test_metric_event_is_pushed(self):
+        try:
+            from websockets.sync.client import connect
+        except ImportError:
+            self.skipTest("chưa cài websockets (pip install \"uvicorn[standard]\")")
+        with connect(self.ws_url, open_timeout=5) as ws:
+            self.wait_for(lambda: self.http("GET", "/api/health")[1]["websocket_clients"] >= 1)
+            sock = self.connect_agent()
+            try:
+                kinds = set()
+                deadline = time.time() + 5
+                while time.time() < deadline and "metric_updated" not in kinds:
+                    message = json.loads(ws.recv(timeout=5))
+                    if message["data"].get("client_id") == CLIENT_ID:
+                        kinds.add(message["type"])
+                self.assertIn("client_online", kinds)
+                self.assertIn("metric_updated", kinds)
+            finally:
+                sock.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

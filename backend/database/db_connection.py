@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Iterator, Sequence
@@ -35,7 +36,7 @@ class DbConfig:
     user: str = "root"
     password: str = ""
     database: str = "lan_monitor"
-    pool_size: int = 5
+    pool_size: int = 10
 
     @staticmethod
     def from_env(env: dict[str, str] | None = None) -> "DbConfig":
@@ -46,7 +47,7 @@ class DbConfig:
             user=source.get("DB_USER", "root").strip() or "root",
             password=source.get("DB_PASSWORD", ""),
             database=source.get("DB_NAME", "lan_monitor").strip() or "lan_monitor",
-            pool_size=int(source.get("DB_POOL_SIZE", "5")),
+            pool_size=int(source.get("DB_POOL_SIZE", "10")),
         )
 
 
@@ -90,10 +91,22 @@ def reset_pool() -> None:
         _pool = None
 
 
+def _borrow(pool: pooling.MySQLConnectionPool, wait_sec: float = 5.0) -> Any:
+    """Lấy kết nối từ pool; pool đầy thì chờ tối đa wait_sec thay vì báo lỗi ngay."""
+    deadline = time.monotonic() + wait_sec
+    while True:
+        try:
+            return pool.get_connection()
+        except pooling.PoolError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
 @contextmanager
 def connection() -> Iterator[Any]:
     """Mượn một kết nối; luôn trả lại pool khi xong."""
-    conn = get_pool().get_connection()
+    conn = _borrow(get_pool())
     try:
         yield conn
     finally:

@@ -16,6 +16,7 @@ from backend.server.connection_manager import ClientSession, ConnectionManager
 from backend.server.message_parser import ParsedMessage
 
 log = logging.getLogger(__name__)
+log.setLevel(logging.DEBUG)
 
 
 class ServerEventHandler:
@@ -51,10 +52,10 @@ class LoggingEventHandler(ServerEventHandler):
         log.info("client timeout %s", event.get("client_id"))
 
     def on_monitor(self, event: dict) -> None:
-        log.info("monitor %s", event.get("data", {}).get("client_id"))
+        log.debug("monitor %s", event.get("data", {}).get("client_id"))
 
     def on_heartbeat(self, event: dict) -> None:
-        log.info("heartbeat %s", event.get("data", {}).get("client_id"))
+        log.debug("heartbeat %s", event.get("data", {}).get("client_id"))
 
     def on_command_result(self, event: dict) -> None:
         data = event.get("data", {})

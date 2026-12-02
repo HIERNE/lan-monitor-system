@@ -73,8 +73,12 @@ class TestRepositoryAndHandler(MySqlTestCase):
         self.assertEqual(latest["disk_used"], 200000000000)
 
     def test_monitor_twice_keeps_one_client_two_metrics(self):
-        self.handler.on_monitor(_event(self._monitor()))
-        self.handler.on_monitor(_event(self._monitor(hostname="PC-RENAMED", cpu_usage=50.0)))
+        start = utcnow()
+        self.handler.on_monitor(_event(self._monitor(), start))
+        self.handler.on_monitor(
+            _event(self._monitor(hostname="PC-RENAMED", cpu_usage=50.0),
+                   start + timedelta(seconds=60))
+        )
         self.assertEqual(len(self.clients.list_all()) >= 1, True)
         self.assertEqual(self.clients.get(CLIENT_ID)["hostname"], "PC-RENAMED")
         self.assertEqual(self.metrics.count_for_client(CLIENT_ID), 2)
@@ -124,8 +128,11 @@ class TestRepositoryAndHandler(MySqlTestCase):
         self.assertIsNotNone(row["completed_at"])
 
     def test_metrics_limit_is_capped(self):
-        for _ in range(3):
-            self.handler.on_monitor(_event(self._monitor()))
+        start = utcnow()
+        for index in range(3):
+            self.handler.on_monitor(
+                _event(self._monitor(), start + timedelta(seconds=index * 60))
+            )
         self.assertEqual(len(self.metrics.list_for_client(CLIENT_ID, limit=2)), 2)
         self.assertEqual(len(self.metrics.list_for_client(CLIENT_ID, limit=10**9)), 3)
 

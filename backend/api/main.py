@@ -18,6 +18,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.api.logging_setup import setup_logging, shutdown_logging
 from backend.api.routes import clients, commands, metrics
 from backend.api.websocket import WebSocketManager
 from backend.database import db_connection
@@ -32,10 +33,9 @@ ws_manager = WebSocketManager()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     load_env_file(PROJECT_ROOT / ".env")
-    logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    log_path = setup_logging(PROJECT_ROOT)
+    if log_path:
+        log.info("ghi log đầy đủ vào %s", log_path)
     ws_manager.bind_loop(asyncio.get_running_loop())
     try:
         count = ClientRepository().mark_all_offline()  # socket cũ đã mất khi khởi động lại
@@ -51,6 +51,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         runtime.server.stop()
+        shutdown_logging()
 
 
 app = FastAPI(title="LAN Monitor API", version="1.0.0", lifespan=lifespan)

@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from backend.api.routes import clients, commands, metrics
 from backend.api.websocket import WebSocketManager
 from backend.database import db_connection
+from backend.logging_config import configure_logging
 from backend.repositories.client_repository import ClientRepository
 from backend.server.main import PROJECT_ROOT, build_runtime, load_env_file
 from backend.services.monitoring_service import DbEventHandler
@@ -32,10 +33,7 @@ ws_manager = WebSocketManager()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     load_env_file(PROJECT_ROOT / ".env")
-    logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    configure_logging("server", os.environ.get("LOG_LEVEL", "INFO"))
     ws_manager.bind_loop(asyncio.get_running_loop())
     try:
         count = ClientRepository().mark_all_offline()  # socket cũ đã mất khi khởi động lại

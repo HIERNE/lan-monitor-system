@@ -10,12 +10,34 @@ Một lần recv có thể chỉ là một phần dòng, hoặc chứa nhiều d
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
+from datetime import datetime
 
 
 INBOUND_TYPES = frozenset({"monitor", "heartbeat", "command_result"})
-COMMAND_RESULT_STATUS = frozenset({"PENDING", "SUCCESS", "FAILED", "REJECTED"})
-PERCENT_FIELDS = ("cpu_usage", "ram_usage", "disk_usage")
+COMMAND_RESULT_STATUS = frozenset({"SUCCESS", "FAILED"})
+MONITOR_FIELDS = {
+    "ip_address": ("str", False),
+    "mac_address": ("str", False),
+    "network_name": ("str", True),
+    "os_name": ("str", False),
+    "cpu_name": ("str", True),
+    "cpu_cores": ("uint", True),
+    "cpu_threads": ("uint", True),
+    "cpu_usage": ("percent", False),
+    "ram_total": ("uint", False),
+    "ram_used": ("uint", False),
+    "ram_free": ("uint", False),
+    "ram_usage": ("percent", False),
+    "disk_total": ("uint", False),
+    "disk_used": ("uint", False),
+    "disk_free": ("uint", False),
+    "disk_usage": ("percent", False),
+    "boot_time": ("iso", False),
+    "uptime_seconds": ("uint", False),
+    "collected_at": ("iso", False),
+}
 
 
 @dataclass(frozen=True)
@@ -117,50 +139,64 @@ def _validate_data(message_type: str, data: dict) -> ParseError | None:
         data["hostname"] = hostname
         return _validate_monitor_numbers(data)
 
+    if message_type == "heartbeat" and "sent_at" in data:
+        if not _is_iso(data["sent_at"]):
+            return ParseError("invalid_field", "sent_at phải là thời gian ISO-8601")
+
     if message_type == "command_result":
         command_id = _clean_text(data.get("command_id"), 64)
         status = data.get("status")
         if command_id is None:
             return ParseError("missing_field", "command_result cần data.command_id")
         if not isinstance(status, str) or status not in COMMAND_RESULT_STATUS:
-            return ParseError("invalid_field", "status không thuộc PENDING, SUCCESS, FAILED, REJECTED")
+            return ParseError("invalid_field", "status không thuộc SUCCESS, FAILED")
         data["command_id"] = command_id
-        if "exit_code" in data and not _is_int(data["exit_code"]):
+        if "exit_code" in data and data["exit_code"] is not None and not _is_int(data["exit_code"]):
             return ParseError("invalid_field", "exit_code phải là số nguyên")
-        if "result_message" in data and data["result_message"] is not None:
+        if "result_message" in data:
             if not isinstance(data["result_message"], str):
                 return ParseError("invalid_field", "result_message phải là chuỗi")
+        if "finished_at" in data and not _is_iso(data["finished_at"]):
+            return ParseError("invalid_field", "finished_at phải là thời gian ISO-8601")
     return None
 
 
 def _validate_monitor_numbers(data: dict) -> ParseError | None:
-    for field in PERCENT_FIELDS:
-        if field not in data or data[field] is None:
+    for field, (kind, nullable) in MONITOR_FIELDS.items():
+        if field not in data:
             continue
-        if not _is_number(data[field]) or not 0 <= float(data[field]) <= 100:
-            return ParseError("invalid_field", f"{field} phải nằm trong khoảng 0–100")
-
-    integer_fields = ("cpu_cores", "uptime_seconds")
-    for field in integer_fields:
-        if field not in data or data[field] is None:
-            continue
-        if not _is_int(data[field]) or int(data[field]) < 0:
+        value = data[field]
+        if value is None:
+            if nullable:
+                continue
+            return ParseError("invalid_field", f"{field} không được null")
+        if kind == "str" and not isinstance(value, str):
+            return ParseError("invalid_field", f"{field} phải là chuỗi")
+        if kind == "uint" and (not _is_int(value) or value < 0):
             return ParseError("invalid_field", f"{field} phải là số nguyên không âm")
+        if kind == "percent" and (
+            not _is_number(value)
+            or not math.isfinite(float(value))
+            or not 0 <= float(value) <= 100
+        ):
+            return ParseError("invalid_field", f"{field} phải nằm trong khoảng 0–100")
+        if kind == "iso" and not _is_iso(value):
+            return ParseError("invalid_field", f"{field} phải là thời gian ISO-8601")
 
-    float_fields = (
-        "ram_total_mb",
-        "ram_used_mb",
-        "ram_free_mb",
-        "disk_total_gb",
-        "disk_used_gb",
-        "disk_free_gb",
-    )
-    for field in float_fields:
-        if field not in data or data[field] is None:
-            continue
-        if not _is_number(data[field]) or float(data[field]) < 0:
-            return ParseError("invalid_field", f"{field} phải là số không âm")
+    for used_field, total_field in (("ram_used", "ram_total"), ("disk_used", "disk_total")):
+        if used_field in data and total_field in data and data[used_field] > data[total_field]:
+            return ParseError("invalid_field", f"{used_field} không được lớn hơn {total_field}")
     return None
+
+
+def _is_iso(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
 
 
 def _clean_text(value: object, max_length: int) -> str | None:

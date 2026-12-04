@@ -18,6 +18,11 @@ Trường thừa	Bên nhận bỏ qua trường không biết (để mở rộng
 Giá trị null	Chỉ các trường ghi "null được" trong bảng bên dưới
 received_at	Do Server tự gán (giờ UTC lúc nhận) để ghi last_seen; Agent không gửi trường này
 
+Xác thực: khi Server cấu hình `AGENT_TOKEN`, mọi gói Agent gửi lên phải có
+`data.token` trùng token cấu hình. Agent gắn token vào `monitor`, `heartbeat`
+và `command_result`; Server kiểm tra rồi loại trường này trước khi chuyển sự kiện
+cho phần lưu trữ/API. Không cấu hình token thì trường này không bắt buộc.
+
 TCP là dòng byte: một lần recv có thể chứa nửa thông điệp hoặc nhiều thông điệp, nên phía nhận phải đệm rồi tách theo \n (Server Core đã làm bằng FrameBuffer).
 
 2. Bốn loại thông điệp
@@ -50,7 +55,7 @@ disk_total / disk_used / disk_free	số nguyên ≥ 0 (byte)	không	không	Ổ h
 disk_usage	%	không	không	disk_used / disk_total
 boot_time	ISO-8601	không	không	Thời điểm máy khởi động
 uptime_seconds	số nguyên ≥ 0	không	không	Số giây từ lúc khởi động
-collected_at	ISO-8601	không	không	Thời điểm thu thập mẫu (dùng làm mốc lịch sử)
+collected_at	ISO-8601	không	không	Thời điểm thu thập mẫu metrics hiện tại
 
 Ràng buộc thêm: ram_used ≤ ram_total, disk_used ≤ disk_total.
 
@@ -162,19 +167,18 @@ message.py phục vụ Agent (tạo gói tin, đọc lệnh) và các test. Serv
 4. Gợi ý ánh xạ sang CSDL (Hiển quyết định cuối cùng)
 Bảng	Lấy từ monitor
 clients (thông tin hiện tại, insert/update theo client_id)	client_id, hostname, ip_address, mac_address, os_name, cpu_name, cpu_cores, cpu_threads, ram_total, disk_total, boot_time
-client_metrics (lịch sử, chỉ thêm mới)	client_id, collected_at (hoặc received_at của Server), cpu_usage, ram_used, ram_free, ram_usage, disk_used, disk_free, disk_usage, uptime_seconds
+client_metrics (một mẫu mới nhất cho mỗi client_id; upsert theo client_id)	client_id, collected_at (hoặc received_at của Server), cpu_usage, ram_used, ram_free, ram_usage, disk_used, disk_free, disk_usage, uptime_seconds
 commands	các trường của command và command_result
-5. Điểm chưa chốt, cần đối chiếu với parser của Server (Hiển)
+5. Các điểm giao thức đã được đối chiếu với parser và code hiện tại
 
-Các mục này chưa thể khẳng định chỉ từ README.md; cần mở file parser trong backend/server để kiểm tra rồi cập nhật bảng này.
+1. Token nằm trong `data.token`, lấy từ `AGENT_TOKEN`; khi bật, Agent gửi token
+   cùng mọi gói lên Server và Server loại token sau khi xác thực.
+2. Các trường phần trăm là `cpu_usage`, `ram_usage`, `disk_usage`, miền 0–100.
+3. Server chấp nhận và bỏ qua trường không biết.
+4. Server gửi `command_id`, `client_id`, `command_type`, `parameter` và `sent_at`.
+5. `client_id` hiện dùng MAC của card mạng được chọn; đây là định danh thử nghiệm.
+6. Kết quả lệnh dùng `SUCCESS` hoặc `FAILED`.
 
-#	Câu hỏi	Vì sao cần	Người xác nhận
-1	Token: parser kiểm tra token (có test test_token_is_checked_and_removed). Token nằm ở đâu trong thông điệp (ngoài cùng hay trong data) và lấy từ cấu hình nào?	Agent hiện chưa gửi token, nên nếu Server bắt buộc thì Agent bị từ chối	Hiển
-2	Tên trường phần trăm mà parser kiểm tra khoảng 0 đến 100 (có test test_monitor_requires_hostname_and_percent_range). Có phải cpu_usage, ram_usage, disk_usage không?	Nếu Server dùng tên khác, dữ liệu CPU/RAM/ổ đĩa sẽ không được kiểm tra hoặc không được lưu	Hiển
-3	Server có từ chối trường thừa không? Agent gửi nhiều trường hơn ví dụ trong README	Nếu từ chối, monitor đầy đủ sẽ bị loại	Hiển
-4	Định dạng thực tế của thông điệp command Server gửi xuống: khóa nào, có client_id, sent_at không?	Agent đọc lệnh bằng decode_message; bản hiện tại chỉ bắt buộc command_id và command_type	Hiển, Phước
-5	client_id: README ví dụ agent-pc-001, Agent hiện dùng MAC. Chọn kiểu nào làm chuẩn?	Cần thống nhất để khóa clients ổn định	Cả nhóm
-6	Giá trị status của FAILED: Server có chấp nhận đúng chuỗi FAILED không? README chỉ nêu SUCCESS	Tránh lệnh thất bại bị từ chối	Hiển
 6. Hạn chế đã biết
 client_id theo MAC chỉ là định danh thử nghiệm (MAC có thể đổi hoặc bị giả mạo). Có thể nâng cấp sang UUID lưu bền vững mà không đổi giao thức.
 Chưa mã hóa (TLS): chỉ dùng trong LAN thử nghiệm.

@@ -232,10 +232,16 @@ def get_uptime_seconds() -> int:
 class SystemInfoCollector:
     """Gom mọi thông số thành 1 dict đúng schema 'monitor' trong protocol/messages.md."""
 
-    def __init__(self, server_host: Optional[str] = None, server_port: int = 80):
+    def __init__(
+        self,
+        server_host: Optional[str] = None,
+        server_port: int = 80,
+        agent_token: str = "",
+    ):
         # server_host: IP/hostname của Server -> chọn đúng card mạng trong LAN.
         self.server_host = server_host or "8.8.8.8"
         self.server_port = server_port
+        self.agent_token = agent_token
         self._client_id: Optional[str] = None
         psutil.cpu_percent(interval=None)  # "mồi" để lần đo CPU đầu tiên có nghĩa
 
@@ -311,7 +317,10 @@ class SystemInfoCollector:
 
     def monitor_packet(self) -> bytes:
         """bytes đã kèm "\\n": tcp_client.py chỉ việc sock.sendall(collector.monitor_packet())."""
-        return message.encode_message(self.build_monitor_message())
+        packet = self.build_monitor_message()
+        if self.agent_token:
+            packet["data"]["token"] = self.agent_token
+        return message.encode_message(packet)
 
 
 # ==========================================================================

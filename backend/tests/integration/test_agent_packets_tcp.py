@@ -86,6 +86,11 @@ class AgentPacketsOverTcpTests(unittest.TestCase):
         self.assertEqual(self.server.received[0]["data"]["client_id"], collector.client_id)
         self.assertEqual(self.server.errors, [])
 
+    def test_monitor_packet_includes_configured_agent_token(self):
+        collector = SystemInfoCollector(agent_token="test-agent-token")
+        message = m.decode_message(collector.monitor_packet())
+        self.assertEqual(message["data"]["token"], "test-agent-token")
+
     def test_message_split_across_several_sends(self):
         packet = m.encode_message(m.build_monitor(sample_monitor_data()))
         third = len(packet) // 3

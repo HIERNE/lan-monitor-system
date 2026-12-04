@@ -65,6 +65,16 @@ class ParseMessageTests(unittest.TestCase):
         high = monitor(cpu_usage=140)
         self.assertEqual(parse_message(json.dumps(high).encode()).code, "invalid_field")
 
+    def test_monitor_validates_documented_byte_fields(self):
+        invalid = monitor(ram_total=8_000, ram_used=9_000)
+        self.assertEqual(parse_message(json.dumps(invalid).encode()).code, "invalid_field")
+
+        invalid = monitor(disk_total=-1)
+        self.assertEqual(parse_message(json.dumps(invalid).encode()).code, "invalid_field")
+
+        valid = monitor(ram_total=8_000, ram_used=4_000, ram_free=4_000)
+        self.assertNotIsInstance(parse_message(json.dumps(valid).encode()), ParseError)
+
     def test_command_result_status(self):
         ok = {
             "type": "command_result",
@@ -81,13 +91,25 @@ class ParseMessageTests(unittest.TestCase):
         self.assertNotIn("token", parsed.data)
 
     def test_token_is_checked_and_removed(self):
-        payload = monitor()
-        payload["data"]["token"] = "secret"
-        denied = parse_message(json.dumps(payload).encode(), agent_token="other")
-        self.assertEqual(denied.code, "unauthorized")
-        allowed = parse_message(json.dumps(payload).encode(), agent_token="secret")
-        self.assertEqual(allowed.data["hostname"], "PC-01")
-        self.assertNotIn("token", allowed.data)
+        payloads = [
+            monitor(),
+            {"type": "heartbeat", "data": {"client_id": "agent-pc-001"}},
+            {
+                "type": "command_result",
+                "data": {
+                    "client_id": "agent-pc-001",
+                    "command_id": "cmd-1",
+                    "status": "SUCCESS",
+                },
+            },
+        ]
+        for payload in payloads:
+            payload["data"]["token"] = "secret"
+            denied = parse_message(json.dumps(payload).encode(), agent_token="other")
+            self.assertEqual(denied.code, "unauthorized")
+            allowed = parse_message(json.dumps(payload).encode(), agent_token="secret")
+            self.assertNotIsInstance(allowed, ParseError)
+            self.assertNotIn("token", allowed.data)
 
 
 if __name__ == "__main__":

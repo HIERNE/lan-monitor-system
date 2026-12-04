@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.logging_config import configure_logging
 from backend.server.client_manager import ClientManager, ServerEventHandler
 from backend.server.command_manager import CommandManager
 from backend.server.connection_manager import ConnectionManager
@@ -60,10 +61,7 @@ def load_env_file(path: Path) -> None:
 
 def main() -> None:
     load_env_file(PROJECT_ROOT / ".env")
-    logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    configure_logging("server", os.environ.get("LOG_LEVEL", "INFO"))
     runtime = build_runtime()
     log.info(
         "Server Core lắng nghe %s:%s (tối đa %s Agent)",

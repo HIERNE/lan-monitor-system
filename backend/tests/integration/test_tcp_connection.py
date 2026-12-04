@@ -132,6 +132,8 @@ class TcpServerTests(unittest.TestCase):
         self.assertEqual(received["type"], "command")
         self.assertEqual(received["data"]["client_id"], "pc-01")
         self.assertEqual(received["data"]["command_type"], "PING_TEST")
+        self.assertIn("sent_at", received["data"])
+        self.assertNotIn("timestamp", received["data"])
 
         second.settimeout(0.3)
         with self.assertRaises(socket.timeout):

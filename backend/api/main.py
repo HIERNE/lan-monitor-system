@@ -1,0 +1,100 @@
+"""FastAPI + TCP Server trong cùng một process (TV4).
+
+    uvicorn backend.api.main:app --host 0.0.0.0 --port 8000
+
+Mở http://localhost:8000/docs để thử API. Không chạy song song với
+`python -m backend.server.main` vì hai bên cùng chiếm cổng TCP 9000.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+
+import mysql.connector
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from backend.api.logging_setup import setup_logging, shutdown_logging
+from backend.api.routes import clients, commands, metrics
+from backend.api.websocket import WebSocketManager
+from backend.database import db_connection
+from backend.repositories.client_repository import ClientRepository
+from backend.server.main import PROJECT_ROOT, build_runtime, load_env_file
+from backend.services.monitoring_service import DbEventHandler
+
+log = logging.getLogger(__name__)
+ws_manager = WebSocketManager()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    load_env_file(PROJECT_ROOT / ".env")
+    log_path = setup_logging(PROJECT_ROOT)
+    if log_path:
+        log.info("ghi log đầy đủ vào %s", log_path)
+    ws_manager.bind_loop(asyncio.get_running_loop())
+    try:
+        count = ClientRepository().mark_all_offline()  # socket cũ đã mất khi khởi động lại
+        log.info("đặt %s máy về Offline khi khởi động", count)
+    except mysql.connector.Error as exc:
+        log.error("MySQL chưa sẵn sàng khi khởi động: %s", exc)
+
+    runtime = build_runtime(handler=DbEventHandler(notifier=ws_manager.notify_threadsafe))
+    runtime.server.start_background()
+    app.state.runtime = runtime
+    log.info("TCP Server lắng nghe cổng %s", runtime.server.bound_port)
+    try:
+        yield
+    finally:
+        runtime.server.stop()
+        shutdown_logging()
+
+
+app = FastAPI(title="LAN Monitor API", version="1.0.0", lifespan=lifespan)
+
+origins = os.environ.get(
+    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in origins.split(",") if o.strip()],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.include_router(clients.router)
+app.include_router(metrics.router)
+app.include_router(commands.router)
+
+
+@app.exception_handler(mysql.connector.Error)
+async def database_error_handler(request: Request, exc: mysql.connector.Error):
+    log.error("lỗi MySQL ở %s: %s", request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": "Cơ sở dữ liệu không khả dụng"})
+
+
+@app.get("/api/health", tags=["health"])
+def health(request: Request):
+    db_ok = db_connection.ping()
+    body = {
+        "status": "ok" if db_ok else "degraded",
+        "database": db_ok,
+        "tcp_port": request.app.state.runtime.server.bound_port,
+        "websocket_clients": ws_manager.count,
+    }
+    return JSONResponse(status_code=200 if db_ok else 503, content=body)
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws_manager.connect(ws)
+    try:
+        while True:
+            await ws.receive_text()  # giữ kết nối; React không cần gửi gì
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ws_manager.disconnect(ws)

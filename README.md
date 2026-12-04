@@ -15,7 +15,7 @@ Từ thư mục gốc dự án:
 bash
 python -m backend.server.main
 
-Cấu hình nằm trong .env (mẫu: .env.example). Mặc định lắng nghe 0.0.0.0:9000. Agent trong LAN kết nối bằng IP máy chạy server, không dùng 0.0.0.0.
+Cấu hình nằm trong .env (mẫu: .env.example). METRICS_DB_INTERVAL_SEC giới hạn tần suất ghi lịch sử metrics vào MySQL theo từng client (mặc định 60 giây; 0 để tắt). Mặc định lắng nghe 0.0.0.0:9000. Agent trong LAN kết nối bằng IP máy chạy server, không dùng 0.0.0.0.
 
 Hợp đồng với các thành viên khác
 

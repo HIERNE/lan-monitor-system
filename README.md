@@ -8,7 +8,7 @@ pip install -r requirements.txt
 
 requirements.txt cần có psutil>=5.9 (Agent dùng để đọc CPU, RAM, ổ đĩa, mạng).
 
-Chạy TCP Server
+Chạy TCP Server độc lập (không ghi MySQL)
 
 Từ thư mục gốc dự án:
 
@@ -49,13 +49,19 @@ File	Nội dung
 backend/agent/system_info.py	Thu thập CPU, RAM, ổ đĩa, IP/MAC, hệ điều hành, uptime; collector.monitor_packet() trả về bytes để sock.sendall
 backend/models/message.py	Tạo, kiểm tra, mã hóa, giải mã thông điệp phía Agent
 backend/models/client_model.py, metrics_model.py, command_model.py	Các lớp Model
-docs/ipo_tv1_hau.md	Mô tả IPO từng module
+protocol/messages.md	Hợp đồng thông điệp Agent ↔ Server
 Kiểm tra phần Server Core
 bash
 python -m unittest backend.tests.unit.test_message_parser backend.tests.integration.test_tcp_connection
 Kiểm tra phần Agent (TV1)
 bash
-python -m unittest backend.tests.unit.test_message_protocol backend.tests.unit.test_system_info backend.tests.unit.test_models backend.tests.integration.test_agent_packets_tcp
+python -m unittest backend.tests.unit.test_heartbeat backend.tests.unit.test_tcp_client backend.tests.unit.test_command_handler backend.tests.integration.test_agent_packets_tcp
 Chạy toàn bộ test
 bash
 python -m unittest discover -v
+
+Sau khi cập nhật code, chạy `python -m backend.database.init_db` để áp dụng schema và chuyển bảng metrics hiện có sang chế độ chỉ giữ mẫu mới nhất. Lệnh này xóa các mẫu metrics cũ, nhưng không xóa clients hay commands; không dùng `--reset` trừ khi muốn xóa toàn bộ dữ liệu.
+
+Metrics trong `client_metrics` chỉ giữ mẫu mới nhất cho mỗi máy. Log ứng dụng được ghi vào `logs/server.log`, `logs/agent.log` hoặc `logs/database.log` tùy chương trình chạy; mỗi file tự xoay vòng ở 5 MB và giữ tối đa 3 file cũ.
+
+Trong MySQL Workbench, xem dữ liệu đã đổi sang dạng dễ đọc qua các VIEW `v_client_metrics_readable`, `v_clients_readable`, `v_commands_readable`. Bảng gốc vẫn giữ số byte và thời gian UTC để API/tính toán dùng chính xác; VIEW đổi RAM sang GiB, Disk sang TiB, uptime sang ngày/giờ/phút/giây và thời gian sang UTC+7.

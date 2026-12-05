@@ -46,7 +46,7 @@ class CommandManager:
                 "command_type": command_type,
                 "parameter": parameter,
                 "client_id": client_id,
-                "timestamp": sent_at,
+                "sent_at": sent_at,
             },
         }
         raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")

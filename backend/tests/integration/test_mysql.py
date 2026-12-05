@@ -81,7 +81,8 @@ class TestRepositoryAndHandler(MySqlTestCase):
         )
         self.assertEqual(len(self.clients.list_all()) >= 1, True)
         self.assertEqual(self.clients.get(CLIENT_ID)["hostname"], "PC-RENAMED")
-        self.assertEqual(self.metrics.count_for_client(CLIENT_ID), 2)
+        self.assertEqual(self.metrics.count_for_client(CLIENT_ID), 1)
+        self.assertEqual(self.metrics.latest(CLIENT_ID)["cpu_usage"], 50.0)
 
     def test_missing_optional_fields_keep_old_values(self):
         self.handler.on_monitor(_event(self._monitor()))

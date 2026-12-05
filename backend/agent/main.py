@@ -30,6 +30,7 @@ from backend.agent.heartbeat import HeartbeatWorker
 from backend.agent.system_info import SystemInfoCollector, get_hostname
 from backend.agent.tcp_client import TcpClient
 from backend.agent.tray_app import TrayApp
+from backend.logging_config import configure_logging
 
 log = logging.getLogger("backend.agent")
 
@@ -59,7 +60,10 @@ class AgentApp:
         self._monitor_thread: Optional[threading.Thread] = None
 
         log.info("Khởi tạo SystemInfoCollector (TV1)...")
-        self.collector = SystemInfoCollector(server_host=self.server_host)
+        self.collector = SystemInfoCollector(
+            server_host=self.server_host,
+            agent_token=self.agent_token,
+        )
         self.client_id = self.collector.client_id
         self.hostname = get_hostname()
 
@@ -78,6 +82,7 @@ class AgentApp:
             client=self.tcp_client,
             client_id=self.client_id,
             collector=self.collector,
+            agent_token=self.agent_token,
         )
         self.tcp_client.set_on_command_callback(self.command_handler.handle_command)
 
@@ -107,11 +112,11 @@ class AgentApp:
         log.info("Bắt đầu khởi động các dịch vụ Agent...")
         self._stop_event.clear()
 
-        # Bắt đầu worker của TCP Client (lắng nghe và tự động reconnect)
-        self.tcp_client.start_background_workers()
-
         # Thử kết nối lần đầu
         self.tcp_client.connect()
+
+        # Bắt đầu worker nhận dữ liệu và tự động reconnect sau lần thử đầu tiên
+        self.tcp_client.start_background_workers()
 
         # Bắt đầu Heartbeat
         self.heartbeat_worker.start()
@@ -223,10 +228,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    logging.basicConfig(
-        level=getattr(logging, args.log_level.upper(), logging.INFO),
-        format="%(asctime)s [%(levelname)s] (%(name)s) %(message)s",
-    )
+    configure_logging("agent", args.log_level)
 
     agent = AgentApp(
         server_host=args.server_host,

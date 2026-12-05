@@ -54,6 +54,19 @@ class CommandHandlerTests(unittest.TestCase):
         self.assertEqual(res["data"]["exit_code"], 0)
         self.mock_client.send_raw.assert_called_once()
 
+    def test_command_result_includes_configured_agent_token(self):
+        handler = CommandHandler(
+            client=self.mock_client,
+            client_id=self.client_id,
+            collector=self.collector,
+            agent_token="test-agent-token",
+        )
+        result = handler.handle_command({
+            "type": "command",
+            "data": {"command_id": "cmd-auth", "command_type": "PING_TEST"},
+        })
+        self.assertEqual(result["data"]["token"], "test-agent-token")
+
     def test_handle_get_config(self):
         cmd = {
             "type": "command",

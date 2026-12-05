@@ -22,6 +22,7 @@ from backend.api.logging_setup import setup_logging, shutdown_logging
 from backend.api.routes import clients, commands, metrics
 from backend.api.websocket import WebSocketManager
 from backend.database import db_connection
+from backend.logging_config import configure_logging
 from backend.repositories.client_repository import ClientRepository
 from backend.server.main import PROJECT_ROOT, build_runtime, load_env_file
 from backend.services.monitoring_service import DbEventHandler

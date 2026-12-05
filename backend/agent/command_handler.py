@@ -24,10 +24,12 @@ class CommandHandler:
         client: TcpClient,
         client_id: str,
         collector: Optional[Any] = None,
+        agent_token: str = "",
     ) -> None:
         self.client = client
         self.client_id = client_id
         self.collector = collector
+        self.agent_token = agent_token
 
     def handle_command(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """MOD-1.6.1 & MOD-1.6.2: Phân tích thông điệp command và thực thi."""
@@ -53,6 +55,8 @@ class CommandHandler:
             result_message=result_message,
             exit_code=exit_code,
         )
+        if self.agent_token:
+            result_msg["data"]["token"] = self.agent_token
 
         # Gửi kết quả về Server
         try:

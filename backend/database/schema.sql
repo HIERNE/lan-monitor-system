@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS client_metrics (
     collected_at    DATETIME(3)     NOT NULL,
     received_at     DATETIME(3)     NOT NULL,
     PRIMARY KEY (metric_id),
+    UNIQUE KEY uq_client_metrics_client_id (client_id),
     INDEX idx_metrics_client_time (client_id, collected_at),
     CONSTRAINT fk_metrics_client FOREIGN KEY (client_id)
         REFERENCES clients (client_id) ON DELETE CASCADE
@@ -61,3 +62,79 @@ CREATE TABLE IF NOT EXISTS commands (
     CONSTRAINT fk_commands_client FOREIGN KEY (client_id)
         REFERENCES clients (client_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE OR REPLACE VIEW v_client_metrics_readable AS
+SELECT
+    m.metric_id,
+    m.client_id,
+    c.hostname,
+    ROUND(m.cpu_usage, 1) AS `CPU sử dụng (%)`,
+    ROUND(m.ram_used / 1073741824, 2) AS `RAM đã dùng (GiB)`,
+    ROUND(m.ram_free / 1073741824, 2) AS `RAM khả dụng (GiB)`,
+    ROUND(c.ram_total / 1073741824, 2) AS `RAM tổng (GiB)`,
+    ROUND(m.ram_usage, 1) AS `RAM sử dụng (%)`,
+    ROUND(m.disk_used / 1099511627776, 2) AS `Disk đã dùng (TiB)`,
+    ROUND(m.disk_free / 1099511627776, 2) AS `Disk còn trống (TiB)`,
+    ROUND(c.disk_total / 1099511627776, 2) AS `Disk tổng (TiB)`,
+    ROUND(m.disk_usage, 1) AS `Disk sử dụng (%)`,
+    CONCAT(
+        FLOOR(m.uptime_seconds / 86400), ' ngày ',
+        FLOOR(MOD(m.uptime_seconds, 86400) / 3600), ' giờ ',
+        FLOOR(MOD(m.uptime_seconds, 3600) / 60), ' phút ',
+        MOD(m.uptime_seconds, 60), ' giây'
+    ) AS `Uptime`,
+    DATE_FORMAT(DATE_ADD(m.collected_at, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Thu thập lúc (UTC+7)`,
+    DATE_FORMAT(DATE_ADD(m.received_at, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Server nhận lúc (UTC+7)`
+FROM client_metrics AS m
+INNER JOIN clients AS c ON c.client_id = m.client_id;
+
+CREATE OR REPLACE VIEW v_clients_readable AS
+SELECT
+    client_id AS `Mã máy`,
+    hostname AS `Tên máy`,
+    ip_address AS `Địa chỉ IP`,
+    mac_address AS `Địa chỉ MAC`,
+    CASE status
+        WHEN 'Online' THEN 'Đang hoạt động'
+        WHEN 'Offline' THEN 'Ngoại tuyến'
+        ELSE status
+    END AS `Trạng thái`,
+    os_name AS `Hệ điều hành`,
+    cpu_name AS `Bộ xử lý`,
+    cpu_cores AS `Số nhân CPU`,
+    cpu_threads AS `Số luồng CPU`,
+    ROUND(ram_total / 1073741824, 2) AS `RAM tổng (GiB)`,
+    ROUND(disk_total / 1099511627776, 2) AS `Disk tổng (TiB)`,
+    DATE_FORMAT(DATE_ADD(boot_time, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Khởi động lúc (UTC+7)`,
+    DATE_FORMAT(DATE_ADD(first_seen, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Ghi nhận lần đầu (UTC+7)`,
+    DATE_FORMAT(DATE_ADD(last_seen, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Hoạt động gần nhất (UTC+7)`,
+    DATE_FORMAT(DATE_ADD(updated_at, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Cập nhật lúc (UTC+7)`
+FROM clients;
+
+CREATE OR REPLACE VIEW v_commands_readable AS
+SELECT
+    cmd.command_id AS `Mã lệnh`,
+    cmd.client_id AS `Mã máy`,
+    c.hostname AS `Tên máy`,
+    cmd.command_type AS `Loại lệnh`,
+    CASE cmd.status
+        WHEN 'PENDING' THEN 'Đang chờ'
+        WHEN 'SUCCESS' THEN 'Thành công'
+        WHEN 'FAILED' THEN 'Thất bại'
+        ELSE cmd.status
+    END AS `Trạng thái`,
+    cmd.parameter AS `Tham số`,
+    cmd.result_message AS `Kết quả`,
+    cmd.exit_code AS `Mã thoát`,
+    DATE_FORMAT(DATE_ADD(cmd.created_at, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Tạo lúc (UTC+7)`,
+    DATE_FORMAT(DATE_ADD(cmd.completed_at, INTERVAL 7 HOUR), '%d/%m/%Y %H:%i:%s')
+        AS `Hoàn tất lúc (UTC+7)`
+FROM commands AS cmd
+INNER JOIN clients AS c ON c.client_id = cmd.client_id;

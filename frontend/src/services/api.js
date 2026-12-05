@@ -4,7 +4,7 @@
  */
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
-export const WS_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:8000/ws/monitor';
+export const WS_URL = import.meta.env.VITE_WS_URL || `${API_BASE_URL.replace(/^http/, 'ws')}/ws`;
 
 export const STATUS_ONLINE = 'online';
 export const STATUS_OFFLINE = 'offline';
@@ -416,7 +416,7 @@ export async function getCommands(clientId = null) {
 export async function sendCommand({ client_id, command_type, parameter = {} }, clientSnapshot = null) {
   const payload = { client_id, command_type, parameter };
   try {
-    const res = await fetchJson('/api/commands', {
+    const res = await fetchJson(`/api/clients/${encodeURIComponent(client_id)}/commands`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }, 2500);

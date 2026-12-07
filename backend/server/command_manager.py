@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from backend.server.connection_manager import ClientUnavailable, ConnectionManager
 
 
-ALLOWED_COMMAND_TYPES = frozenset({"PING_TEST"})
+PROCESS_CONTROL_COMMAND_TYPES = frozenset({"LIST_PROCESSES", "TERMINATE_PROCESS"})
+ALLOWED_COMMAND_TYPES = frozenset({"PING_TEST"}) | PROCESS_CONTROL_COMMAND_TYPES
 
 
 class CommandManager:
@@ -37,6 +38,9 @@ class CommandManager:
             parameter = {}
         if not isinstance(parameter, dict):
             return _result(client_id, command_id, command_type, "REJECTED", "parameter phải là object")
+        invalid_parameter = validate_command_parameter(command_type, parameter)
+        if invalid_parameter:
+            return _result(client_id, command_id, command_type, "REJECTED", invalid_parameter)
 
         sent_at = _iso(datetime.now(timezone.utc))
         payload = {
@@ -57,6 +61,27 @@ class CommandManager:
         except OSError as exc:
             return _result(client_id, command_id, command_type, "FAILED", f"lỗi socket: {exc}")
         return _result(client_id, command_id, command_type, "SENT", "đã gửi", sent_at)
+
+
+def validate_command_parameter(command_type: str, parameter: dict) -> str | None:
+    if command_type == "LIST_PROCESSES":
+        return "LIST_PROCESSES không nhận parameter" if parameter else None
+    if command_type != "TERMINATE_PROCESS":
+        return None
+    if set(parameter) != {"pid", "process_name"}:
+        return "TERMINATE_PROCESS cần đúng pid và process_name"
+    pid = parameter["pid"]
+    name = parameter["process_name"]
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid < 5:
+        return "pid phải là số nguyên hợp lệ"
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or len(name) > 260
+        or any(ord(char) < 32 for char in name)
+    ):
+        return "process_name không hợp lệ"
+    return None
 
 
 def _result(

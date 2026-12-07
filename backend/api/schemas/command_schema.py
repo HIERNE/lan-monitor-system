@@ -1,4 +1,4 @@
-"""Lệnh điều khiển (TV4). Bản giữa kỳ chỉ cho phép PING_TEST."""
+"""Validated command request and response schemas."""
 
 from __future__ import annotations
 

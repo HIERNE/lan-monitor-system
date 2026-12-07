@@ -11,6 +11,11 @@ import logging
 from typing import Any, Dict, Optional
 
 from backend.agent.tcp_client import TcpClient
+from backend.agent.process_control import (
+    ProcessControlError,
+    list_user_processes,
+    terminate_user_process,
+)
 from backend.models import message as msg_proto
 
 log = logging.getLogger(__name__)
@@ -76,6 +81,10 @@ class CommandHandler:
             return self._handle_restart(parameter)
         elif command_type == msg_proto.CMD_SCREEN:
             return self._handle_screen(parameter)
+        elif command_type == msg_proto.CMD_LIST_PROCESSES:
+            return self._handle_list_processes(parameter)
+        elif command_type == msg_proto.CMD_TERMINATE_PROCESS:
+            return self._handle_terminate_process(parameter)
         else:
             log.warning("Loại lệnh không hỗ trợ hoặc ngoài allowlist: %s", command_type)
             return (
@@ -83,6 +92,24 @@ class CommandHandler:
                 f"Lệnh không được hỗ trợ trong phiên bản hiện tại: {command_type}",
                 1,
             )
+
+    def _handle_list_processes(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
+        try:
+            processes = list_user_processes()
+        except ProcessControlError as exc:
+            return msg_proto.STATUS_FAILED, str(exc), 1
+        return (
+            msg_proto.STATUS_SUCCESS,
+            json.dumps({"processes": processes}, ensure_ascii=False),
+            0,
+        )
+
+    def _handle_terminate_process(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
+        try:
+            message = terminate_user_process(parameter.get("pid"), parameter.get("process_name"))
+        except ProcessControlError as exc:
+            return msg_proto.STATUS_FAILED, str(exc), 1
+        return msg_proto.STATUS_SUCCESS, message, 0
 
     def _handle_ping_test(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
         """Lệnh PING_TEST: Kiểm tra độ trễ và sự sống của Agent."""

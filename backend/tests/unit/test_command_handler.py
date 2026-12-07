@@ -71,6 +71,41 @@ class CommandHandlerTests(unittest.TestCase):
         self.assertEqual(config_data["hostname"], "TEST-PC")
         self.assertEqual(config_data["ip_address"], "192.168.1.50")
 
+    def test_list_processes_returns_json_inventory(self):
+        processes = [{"pid": 42, "name": "notepad.exe", "status": "running"}]
+        with unittest.mock.patch(
+            "backend.agent.command_handler.list_user_processes",
+            return_value=processes,
+        ):
+            result = self.handler.dispatch_command("LIST_PROCESSES", {})
+        self.assertEqual(result[0], msg_proto.STATUS_SUCCESS)
+        self.assertEqual(json.loads(result[1]), {"processes": processes})
+
+    def test_terminate_process_reports_restricted_operation_result(self):
+        with unittest.mock.patch(
+            "backend.agent.command_handler.terminate_user_process",
+            return_value="Đã kết thúc notepad.exe (PID 42)",
+        ) as terminate:
+            result = self.handler.dispatch_command(
+                "TERMINATE_PROCESS",
+                {"pid": 42, "process_name": "notepad.exe"},
+            )
+        terminate.assert_called_once_with(42, "notepad.exe")
+        self.assertEqual(result, (msg_proto.STATUS_SUCCESS, "Đã kết thúc notepad.exe (PID 42)", 0))
+
+    def test_terminate_process_surfaces_safety_rejection(self):
+        from backend.agent.process_control import ProcessControlError
+
+        with unittest.mock.patch(
+            "backend.agent.command_handler.terminate_user_process",
+            side_effect=ProcessControlError("Không thể kết thúc chính Agent"),
+        ):
+            result = self.handler.dispatch_command(
+                "TERMINATE_PROCESS",
+                {"pid": 42, "process_name": "agent.exe"},
+            )
+        self.assertEqual(result, (msg_proto.STATUS_FAILED, "Không thể kết thúc chính Agent", 1))
+
     def test_handle_simulation_commands(self):
         for cmd_type in ["SHUTDOWN", "RESTART", "SCREEN"]:
             cmd = {

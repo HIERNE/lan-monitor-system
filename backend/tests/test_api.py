@@ -71,6 +71,7 @@ class ApiTestCase(unittest.TestCase):
     def _cleanup(self):
         with db.transaction() as cur:
             cur.execute("DELETE FROM clients WHERE client_id LIKE 'TEST:%'")
+        self.app.state.runtime.clients._handler._last_metrics_db_write.pop(CLIENT_ID, None)
 
     # ---- tiện ích ----
     def http(self, method, path, body=None):

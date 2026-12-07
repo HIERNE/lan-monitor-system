@@ -34,7 +34,7 @@ received_at do Server tự gán, Agent không gửi.
 
 TV4 nhận dữ liệu đã kiểm tra bằng runtime.clients.set_event_handler(...). Các hàm cần cài: on_monitor, on_heartbeat, on_command_result, on_client_connected, on_client_disconnected, on_client_timeout. received_at là giờ UTC của server, dùng để ghi last_seen.
 
-TV4 gửi lệnh tới Agent đang Online bằng runtime.commands.send_command(client_id=..., command_id=..., command_type="PING_TEST", parameter={}). Bản giữa kỳ chỉ cho phép PING_TEST.
+TV4 gửi lệnh tới Agent đang Online bằng runtime.commands.send_command(client_id=..., command_id=..., command_type="PING_TEST", parameter={}). Các lệnh quản lý tiến trình có xác thực bằng PROCESS_CONTROL_TOKEN; chi tiết ở phần demo nhiều máy.
 
 Agent thu thập dữ liệu (TV1)
 
@@ -59,3 +59,59 @@ python -m unittest backend.tests.unit.test_message_protocol backend.tests.unit.t
 Chạy toàn bộ test
 bash
 python -m unittest discover -v
+
+## Chạy demo nhiều máy trong LAN
+
+Một máy làm Server: chạy MySQL, FastAPI + TCP Server và (nếu muốn) dashboard. Các máy được phép giám sát chạy Agent. Máy quản trị có thể mở giao diện bằng trình duyệt hoặc cài desktop console.
+
+1. Tạo `.env` từ `.env.example`, cấu hình MySQL và đặt `TCP_HOST=0.0.0.0`. Chỉ mở TCP 9000 và API 8000 trong Windows Firewall cho profile Private; không mở MySQL 3306 ra LAN.
+2. Tạo token quản lý tiến trình ngẫu nhiên dài ít nhất 32 ký tự và đặt vào `PROCESS_CONTROL_TOKEN` trong `.env`. Tạo token trong PowerShell:
+
+   ```powershell
+   $bytes = New-Object byte[] 32
+   $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+   $rng.GetBytes($bytes)
+   $token = ([System.BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
+   $rng.Dispose()
+   $token
+   ```
+
+   Để trống thì lệnh liệt kê/kết thúc tiến trình bị vô hiệu hóa. Không commit `.env`.
+3. Chạy `python -m backend.database.init_db`, sau đó `python -m uvicorn backend.api.main:app --host 0.0.0.0 --port 8000`.
+4. Trên máy Agent, chạy `LANMonitorAgent.exe --server-host <IP-LAN-của-Server> --server-port 9000`. Từ máy quản trị, mở `http://<IP-LAN-của-Server>:5173` hoặc cài desktop console và đặt URL backend trong mục **Máy chủ**.
+5. Chỉ thử với máy và ứng dụng bạn được phép quản trị. Agent chỉ liệt kê tiến trình của cùng người dùng, bỏ qua một số tiến trình hệ thống và chính nó. Kết thúc tiến trình là thao tác tức thời, ứng dụng có thể mất dữ liệu chưa lưu.
+
+Nếu mở dashboard bằng máy khác, bổ sung origin chính xác vào `CORS_ORIGINS` trong `.env` rồi khởi động lại backend. Trên mạng không tin cậy cần HTTPS/TLS và xác thực bổ sung; bản demo này chỉ dành cho LAN được kiểm soát.
+
+## Tạo app Windows
+
+### Agent trên máy trạm
+
+Trên Windows, từ thư mục gốc repo chạy:
+
+```powershell
+.\backend\agent\build_windows.cmd
+```
+
+File tạo ra: `dist\LANMonitorAgent.exe`. Chạy file với `--server-host <IP-Server>`; Agent dùng system tray. Chạy Agent dưới tài khoản người dùng cần giám sát, không chạy nâng quyền Administrator nếu không cần.
+
+### Desktop console
+
+```powershell
+cd frontend
+npm.cmd ci
+npm.cmd run desktop:windows
+```
+
+Installer NSIS nằm trong `frontend\release`. Mở app, vào **Máy chủ**, nhập URL API của máy Server (ví dụ `http://192.168.1.10:8000`). Thư mục `release` và các file `.env` là cấu hình/output cục bộ, không đưa lên GitHub. Desktop console không chứa backend hay MySQL; Server vẫn phải chạy riêng. Bản build chưa ký mã, nên Windows SmartScreen có thể cảnh báo; chỉ chạy file bạn tự build hoặc tin cậy.
+
+### Kiểm thử trước khi nộp
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -v
+cd frontend
+npm.cmd ci
+npm.cmd run build
+```
+
+Để thử taskkill end-to-end, cài Agent trên một máy thử nghiệm, tạo một ứng dụng không quan trọng của cùng user, mở **Chi tiết máy trạm → Quản lý tiến trình**, nhập `PROCESS_CONTROL_TOKEN`, tải danh sách, chọn tiến trình và xác nhận. Lịch sử lệnh được lưu trong bảng `commands`.

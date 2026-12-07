@@ -102,12 +102,17 @@ Server gửi bằng send_command(client_id=..., command_id=..., command_type="PI
 
 Trường	Kiểu	Bắt buộc	Ý nghĩa
 command_id	chuỗi khác rỗng	có	Mã lệnh duy nhất, dùng để ghép với kết quả (ví dụ cmd-1)
-command_type	một trong PING_TEST, SHUTDOWN, RESTART, SCREEN, GET_CONFIG	có	Loại lệnh
+command_type	một trong PING_TEST, SHUTDOWN, RESTART, SCREEN, GET_CONFIG, LIST_PROCESSES, TERMINATE_PROCESS	có	Loại lệnh
 client_id	chuỗi khác rỗng	không	Máy đích
 parameter	đối tượng JSON (có thể rỗng {})	không	Tham số riêng của lệnh
 sent_at	ISO-8601	không	Thời điểm Server gửi
 
-Bản giữa kỳ chỉ cho phép PING_TEST (lệnh mô phỏng). SHUTDOWN, RESTART chỉ bật khi đã có xác thực, phân quyền và bước xác nhận.
+Bản hiện tại cho phép PING_TEST và hai lệnh quản lý tiến trình có xác thực API:
+
+- LIST_PROCESSES nhận parameter `{}` và trả danh sách tiến trình dạng JSON trong `command_result.result_message`.
+- TERMINATE_PROCESS nhận `{"pid":1234,"process_name":"notepad.exe"}`. Agent chỉ xử lý tiến trình cùng user, kiểm tra lại tên để tránh PID tái sử dụng, từ chối tiến trình hệ thống và chính Agent. UI phải yêu cầu xác nhận thao tác.
+
+PROCESS_CONTROL_TOKEN được kiểm tra ở REST API, không gửi qua TCP tới Agent. SHUTDOWN/RESTART/SCREEN/GET_CONFIG hiện không nằm trong allowlist Server.
 
 json
 {

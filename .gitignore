@@ -11,6 +11,8 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+release/
+LANMonitorAgent.spec
 
 # Environment
 .env

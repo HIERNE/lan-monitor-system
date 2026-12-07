@@ -26,6 +26,8 @@ from backend.repositories.client_repository import ClientRepository
 from backend.server.main import PROJECT_ROOT, build_runtime, load_env_file
 from backend.services.monitoring_service import DbEventHandler
 
+load_env_file(PROJECT_ROOT / ".env")
+
 log = logging.getLogger(__name__)
 ws_manager = WebSocketManager()
 
@@ -57,7 +59,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="LAN Monitor API", version="1.0.0", lifespan=lifespan)
 
 origins = os.environ.get(
-    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:4173",
 )
 app.add_middleware(
     CORSMiddleware,

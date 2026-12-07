@@ -37,8 +37,15 @@ created_at, completed_at`
 Vòng đời `status`: `PENDING` (đã gửi, chờ Agent) → `SUCCESS` | `FAILED`.
 Mã trả về của POST: **202** đã gửi (status `PENDING`); **404** máy không tồn tại;
 **409** máy đang Offline (lệnh vẫn được ghi vào lịch sử với status `FAILED`);
-**422** `command_type` không được phép (bản giữa kỳ chỉ có `PING_TEST`).
+**422** `command_type`/parameter không hợp lệ.
 Muốn biết kết quả: nghe WebSocket `command_result` hoặc gọi lại `GET /api/commands/{id}`.
+
+Allowlist gồm `PING_TEST`, `LIST_PROCESSES`, `TERMINATE_PROCESS`. Hai lệnh quản lý tiến trình yêu cầu header `X-Process-Control-Token`, khớp với biến môi trường `PROCESS_CONTROL_TOKEN` (tối thiểu 32 ký tự). Token chưa cấu hình → **503**; token sai → **403**.
+
+- `LIST_PROCESSES`: parameter `{}`; Agent chỉ trả tiến trình của cùng user, tối đa 200 mục.
+- `TERMINATE_PROCESS`: parameter `{"pid":1234,"process_name":"notepad.exe"}`. Agent đối chiếu cả PID và tên để chặn PID tái sử dụng, từ chối tiến trình hệ thống/Agent và tiến trình của user khác. Kết quả được lưu trong `result_message`.
+
+Các lệnh taskkill không thực thi shell, nhưng vẫn có thể làm mất dữ liệu chưa lưu. Backend API cần đặt trong LAN tin cậy; dùng HTTPS/TLS nếu đi qua mạng không tin cậy.
 
 ## WebSocket `ws://<host>:8000/ws`
 

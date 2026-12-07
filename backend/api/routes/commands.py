@@ -1,18 +1,21 @@
-"""REST: gửi lệnh tới Agent và xem lịch sử (FR-17, FR-18).
-
-Bản giữa kỳ chỉ cho phép PING_TEST; không có lệnh shell tùy ý.
-"""
+"""REST: gửi allowlisted Agent commands and view command history."""
 
 from __future__ import annotations
 
+import hmac
+import os
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 
 from backend.api.schemas.command_schema import CommandCreate, CommandOut
 from backend.repositories.client_repository import ClientRepository
 from backend.repositories.command_repository import MAX_LIMIT, CommandRepository
-from backend.server.command_manager import ALLOWED_COMMAND_TYPES
+from backend.server.command_manager import (
+    ALLOWED_COMMAND_TYPES,
+    PROCESS_CONTROL_COMMAND_TYPES,
+    validate_command_parameter,
+)
 
 router = APIRouter(prefix="/api", tags=["commands"])
 _clients = ClientRepository()
@@ -20,9 +23,19 @@ _commands = CommandRepository()
 
 
 @router.post("/clients/{client_id}/commands", response_model=CommandOut, status_code=202)
-def send_command(client_id: str, body: CommandCreate, request: Request):
+def send_command(
+    client_id: str,
+    body: CommandCreate,
+    request: Request,
+    process_control_token: str | None = Header(default=None, alias="X-Process-Control-Token"),
+):
     if body.command_type not in ALLOWED_COMMAND_TYPES:
         raise HTTPException(422, f"command_type phải thuộc {sorted(ALLOWED_COMMAND_TYPES)}")
+    if body.command_type in PROCESS_CONTROL_COMMAND_TYPES:
+        _require_process_control_token(process_control_token)
+        invalid_parameter = validate_command_parameter(body.command_type, body.parameter)
+        if invalid_parameter:
+            raise HTTPException(422, invalid_parameter)
     if not _clients.exists(client_id):
         raise HTTPException(404, "Không tìm thấy máy")
 
@@ -40,6 +53,14 @@ def send_command(client_id: str, body: CommandCreate, request: Request):
         _commands.set_failed(command_id, result["status"], result["detail"])
         raise HTTPException(409, result["detail"])
     return CommandOut.from_row(_commands.get(command_id))  # PENDING đến khi có command_result
+
+
+def _require_process_control_token(supplied: str | None) -> None:
+    expected = os.environ.get("PROCESS_CONTROL_TOKEN", "")
+    if len(expected) < 32:
+        raise HTTPException(503, "Process control chưa được bật trên máy chủ")
+    if not hmac.compare_digest(supplied or "", expected):
+        raise HTTPException(403, "Process control token không hợp lệ")
 
 
 @router.get("/commands", response_model=list[CommandOut])

@@ -33,7 +33,9 @@ class ApiTestCase(unittest.TestCase):
             raise unittest.SkipTest(f"Không chạy được test API: {exc}")
 
         cls._old_tcp_port = os.environ.get("TCP_PORT")
+        cls._old_process_control_token = os.environ.get("PROCESS_CONTROL_TOKEN")
         os.environ["TCP_PORT"] = "0"
+        os.environ["PROCESS_CONTROL_TOKEN"] = "0123456789abcdef0123456789abcdef"
         from backend.api.main import app
 
         cls.app = app
@@ -61,6 +63,10 @@ class ApiTestCase(unittest.TestCase):
             os.environ.pop("TCP_PORT", None)
         else:
             os.environ["TCP_PORT"] = cls._old_tcp_port
+        if getattr(cls, "_old_process_control_token", None) is None:
+            os.environ.pop("PROCESS_CONTROL_TOKEN", None)
+        else:
+            os.environ["PROCESS_CONTROL_TOKEN"] = cls._old_process_control_token
 
     def setUp(self):
         self._cleanup()
@@ -71,12 +77,13 @@ class ApiTestCase(unittest.TestCase):
     def _cleanup(self):
         with db.transaction() as cur:
             cur.execute("DELETE FROM clients WHERE client_id LIKE 'TEST:%'")
+        self.app.state.runtime.clients._handler._last_metrics_db_write.pop(CLIENT_ID, None)
 
     # ---- tiện ích ----
-    def http(self, method, path, body=None):
+    def http(self, method, path, body=None, headers=None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json", **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 return resp.status, json.loads(resp.read() or b"null")
@@ -186,6 +193,55 @@ class TestRest(ApiTestCase):
             self.assertEqual((done["result_message"], done["exit_code"]), ("pong", 0))
         finally:
             sock.close()
+
+    def test_process_commands_require_token_and_return_agent_inventory(self):
+        sock = self.connect_agent()
+        cid = urllib.parse.quote(CLIENT_ID, safe="")
+        path = f"/api/clients/{cid}/commands"
+        status, _ = self.http("POST", path, {"command_type": "LIST_PROCESSES"})
+        self.assertEqual(status, 403)
+
+        token = {"X-Process-Control-Token": "0123456789abcdef0123456789abcdef"}
+        status, created = self.http(
+            "POST",
+            path,
+            {"command_type": "LIST_PROCESSES", "parameter": {}},
+            headers=token,
+        )
+        self.assertEqual((status, created["status"]), (202, "PENDING"))
+
+        sock.settimeout(5)
+        command = json.loads(sock.makefile("rb").readline())
+        self.assertEqual(command["data"]["command_type"], "LIST_PROCESSES")
+        inventory = {"processes": [{"pid": 42, "name": "editor.exe", "status": "running"}]}
+        reply = {
+            "type": "command_result",
+            "data": {
+                "client_id": CLIENT_ID,
+                "command_id": command["data"]["command_id"],
+                "status": "SUCCESS",
+                "result_message": json.dumps(inventory),
+                "exit_code": 0,
+            },
+        }
+        sock.sendall((json.dumps(reply) + "\n").encode())
+        self.wait_for(lambda: self.http("GET", f"/api/commands/{created['command_id']}")[1]["status"] == "SUCCESS")
+        _, result = self.http("GET", f"/api/commands/{created['command_id']}")
+        self.assertEqual(json.loads(result["result_message"]), inventory)
+        sock.close()
+
+    def test_process_termination_rejects_invalid_pid(self):
+        cid = urllib.parse.quote(CLIENT_ID, safe="")
+        status, _ = self.http(
+            "POST",
+            f"/api/clients/{cid}/commands",
+            {
+                "command_type": "TERMINATE_PROCESS",
+                "parameter": {"pid": True, "process_name": "editor.exe"},
+            },
+            headers={"X-Process-Control-Token": "0123456789abcdef0123456789abcdef"},
+        )
+        self.assertEqual(status, 422)
 
 
 class TestWebSocket(ApiTestCase):

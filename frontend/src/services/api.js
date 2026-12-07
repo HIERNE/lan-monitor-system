@@ -177,6 +177,7 @@ async function fetchJson(path, options = {}) {
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(options.headers || {}),
@@ -194,9 +195,148 @@ async function fetchJson(path, options = {}) {
     body = null;
   }
   if (!response.ok) {
-    throw new Error(body?.detail || `API trả về lỗi HTTP ${response.status}`);
+    const error = new Error(body?.detail || `API trả về lỗi HTTP ${response.status}`);
+    error.status = response.status;
+    if (
+      response.status === 401 &&
+      path !== "/api/auth/login" &&
+      path !== "/api/auth/me"
+    ) {
+      window.dispatchEvent(new Event("auth:expired"));
+    }
+    throw error;
   }
   return body;
+}
+
+export async function login(username, password) {
+  return fetchJson("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function getCurrentUser() {
+  return fetchJson("/api/auth/me");
+}
+
+export async function logout(csrfToken) {
+  return fetchJson("/api/auth/logout", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+}
+
+export async function getUsers() {
+  return fetchJson("/api/auth/users");
+}
+
+export async function createUser({ username, password, role, csrfToken }) {
+  return fetchJson("/api/auth/users", {
+    method: "POST",
+    body: JSON.stringify({ username, password, role }),
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+}
+
+export async function updateUser(username, changes, csrfToken) {
+  return fetchJson(`/api/auth/users/${encodeURIComponent(username)}`, {
+    method: "PATCH",
+    body: JSON.stringify(changes),
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+}
+
+export async function startRemoteSession(client_id, csrfToken) {
+  return fetchJson("/api/remote/sessions", {
+    method: "POST",
+    body: JSON.stringify({ client_id }),
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+}
+
+export async function stopRemoteSession(sessionId, csrfToken) {
+  return fetchJson(`/api/remote/sessions/${encodeURIComponent(sessionId)}/stop`, {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+}
+
+export async function scheduleRemotePowerAction(sessionId, action, csrfToken) {
+  const result = await fetchJson(
+    `/api/remote/sessions/${encodeURIComponent(sessionId)}/power-action`,
+    {
+      method: "POST",
+      body: JSON.stringify({ action }),
+      headers: { "X-CSRF-Token": csrfToken },
+    },
+  );
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error("API lên lịch lệnh nguồn trả về dữ liệu không đúng định dạng");
+  }
+  return { live: true, command: normalizeCommand(result) };
+}
+
+export async function scheduleClientPowerAction(clientId, action, csrfToken) {
+  const result = await fetchJson(
+    `/api/remote/clients/${encodeURIComponent(clientId)}/power-action`,
+    {
+      method: "POST",
+      body: JSON.stringify({ action }),
+      headers: { "X-CSRF-Token": csrfToken },
+    },
+  );
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error("API lên lịch lệnh nguồn trả về dữ liệu không đúng định dạng");
+  }
+  return { live: true, command: normalizeCommand(result) };
+}
+
+export async function getRemoteAudit(limit = 20) {
+  return fetchJson(`/api/remote/audit?limit=${encodeURIComponent(limit)}`);
+}
+
+export async function getRemoteFiles(sessionId, rootIndex = null, path = "") {
+  const query = new URLSearchParams();
+  if (rootIndex !== null) query.set("root_index", String(rootIndex));
+  if (path) query.set("path", path);
+  return fetchJson(`/api/remote/sessions/${encodeURIComponent(sessionId)}/files?${query}`);
+}
+
+export async function previewRemoteFile(sessionId, root_index, path, csrfToken) {
+  return fetchJson(`/api/remote/sessions/${encodeURIComponent(sessionId)}/preview`, {
+    method: "POST",
+    body: JSON.stringify({ root_index, path }),
+    headers: { "X-CSRF-Token": csrfToken },
+  });
+}
+
+export async function downloadRemoteFile(sessionId, root_index, path, csrfToken) {
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/remote/sessions/${encodeURIComponent(sessionId)}/download`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+      },
+      body: JSON.stringify({ root_index, path }),
+    });
+  } catch (error) {
+    throw new Error(`Không kết nối được API: ${error.message}`);
+  }
+  if (!response.ok) {
+    let detail = `API trả về lỗi HTTP ${response.status}`;
+    try {
+      detail = (await response.json()).detail || detail;
+    } catch {
+      // Keep the HTTP status when the server does not return JSON.
+    }
+    if (response.status === 401) window.dispatchEvent(new Event("auth:expired"));
+    throw new Error(detail);
+  }
+  return response.blob();
 }
 
 export async function getHealth() {
@@ -236,11 +376,12 @@ export async function getCommands(clientId = null) {
   return { live: true, data: result.map(normalizeCommand) };
 }
 
-export async function sendCommand({ client_id, command_type, parameter = {} }) {
+export async function sendCommand({ client_id, command_type, parameter = {}, csrfToken }) {
   const path = `/api/clients/${encodeURIComponent(client_id)}/commands`;
   const result = await fetchJson(path, {
     method: "POST",
     body: JSON.stringify({ command_type, parameter }),
+    headers: { "X-CSRF-Token": csrfToken },
   });
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     throw new Error("API gửi lệnh trả về dữ liệu không đúng định dạng");

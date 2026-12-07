@@ -15,7 +15,15 @@ from backend.database.db_connection import transaction
 
 log = logging.getLogger(__name__)
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-TABLES_DROP_ORDER = ("commands", "client_metrics", "clients")  # con trước, cha sau
+TABLES_DROP_ORDER = (
+    "commands",
+    "client_metrics",
+    "clients",
+    "remote_audit_events",
+    "remote_sessions",
+    "auth_sessions",
+    "auth_users",
+)  # con trước, cha sau
 
 
 def split_statements(sql_text: str) -> list[str]:

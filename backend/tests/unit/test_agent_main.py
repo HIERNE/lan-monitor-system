@@ -25,6 +25,16 @@ class AgentAppStartTests(unittest.TestCase):
         app.tcp_client.connect.assert_called_once_with()
         thread_factory.return_value.start.assert_called_once_with()
 
+    def test_disconnect_stops_an_active_remote_session(self):
+        app = AgentApp.__new__(AgentApp)
+        app.tray = unittest.mock.Mock()
+        app.remote_access = unittest.mock.Mock()
+
+        app._on_tcp_status(False, "connection lost")
+
+        app.tray.update_status.assert_called_once_with(False, "connection lost")
+        app.remote_access.stop_local.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()

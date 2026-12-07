@@ -25,12 +25,13 @@ cho phần lưu trữ/API. Không cấu hình token thì trường này không b
 
 TCP là dòng byte: một lần recv có thể chứa nửa thông điệp hoặc nhiều thông điệp, nên phía nhận phải đệm rồi tách theo \n (Server Core đã làm bằng FrameBuffer).
 
-2. Bốn loại thông điệp
+2. Các loại thông điệp
 type	Hướng	Khi nào gửi
 monitor	Agent → Server	Định kỳ (mặc định 5 giây)
 heartbeat	Agent → Server	Định kỳ (mặc định 5 giây) để chứng tỏ còn sống
 command	Server → Agent	Khi Admin gửi lệnh (Server gọi runtime.commands.send_command(...))
 command_result	Agent → Server	Sau khi Agent xử lý xong một command
+remote_access	Agent → Server	Kết quả remote access hoặc khung hình trong phiên được cho phép
 
 Quy ước "bắt buộc" và "Agent gửi thêm": mỗi bảng dưới đây ghi rõ trường nào là bộ tối thiểu theo hợp đồng của Server (cột Bắt buộc: có) và trường nào Agent gửi thêm cho đủ dữ liệu giám sát (cột Bắt buộc: không, hoặc null được).
 
@@ -107,7 +108,7 @@ Server gửi bằng send_command(client_id=..., command_id=..., command_type="PI
 
 Trường	Kiểu	Bắt buộc	Ý nghĩa
 command_id	chuỗi khác rỗng	có	Mã lệnh duy nhất, dùng để ghép với kết quả (ví dụ cmd-1)
-command_type	một trong PING_TEST, SHUTDOWN, RESTART, SCREEN, GET_CONFIG	có	Loại lệnh
+command_type	một trong PING_TEST, SHUTDOWN, RESTART, SCREEN, GET_CONFIG, REMOTE_ACCESS	có	Loại lệnh
 client_id	chuỗi khác rỗng	không	Máy đích
 parameter	đối tượng JSON (có thể rỗng {})	không	Tham số riêng của lệnh
 sent_at	ISO-8601	không	Thời điểm Server gửi
@@ -148,6 +149,16 @@ json
     "finished_at": "2026-11-18T02:01:00.250+00:00"
   }
 }
+2.5. remote_access (Agent → Server)
+
+Chỉ dùng trong phiên Admin đã mở khi Agent được chủ máy cho phép. Thông điệp
+cần `client_id`, `session_id`, `kind` và `token` nếu Server bật AGENT_TOKEN.
+Các `kind` hợp lệ: `response`, `screen_frame`, `screen_error`,
+`download_begin`, `download_chunk`, `download_end`, `session_closed`.
+Khung hình truyền JPEG base64, dưới 48 KB mỗi thông điệp. Dữ liệu file truyền
+theo chunk trong phiên đang hoạt động; không ghi payload vào log hoặc audit DB.
+Chỉ bật tính năng này khi TCP được bảo vệ bằng TLS.
+
 3. Cách dùng trong code
 python
 from backend.models import message

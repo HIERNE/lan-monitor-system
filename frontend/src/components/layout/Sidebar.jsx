@@ -11,6 +11,8 @@ export default function Sidebar() {
     setActivePage,
     mobileNavOpen,
     setMobileNavOpen,
+    user,
+    onLogout,
   } = useApp();
 
   const pendingCount = commands.filter((c) => String(c.status).toUpperCase() === 'PENDING').length;
@@ -80,13 +82,13 @@ export default function Sidebar() {
         <button
           type="button"
           className="admin-profile"
-          onClick={() => navigate('settings')}
-          title={`TCP Server cổng ${health?.tcp_port || 9000}`}
+          onClick={onLogout}
+          title={`Đăng xuất · TCP Server cổng ${health?.tcp_port || 9000}`}
         >
-          <div className="avatar">QT</div>
+          <div className="avatar">{(user?.username || 'U').slice(0, 2).toUpperCase()}</div>
           <span>
-            <strong>Quản trị viên</strong>
-            <small>Phiên cục bộ · chưa xác thực</small>
+            <strong>{user?.username}</strong>
+            <small>{user?.role} · Đăng xuất</small>
           </span>
           <Icon name="chevron" size={14} />
         </button>

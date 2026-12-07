@@ -3,6 +3,68 @@
 -- dung lượng lưu theo BYTE đúng với protocol/messages.md.
 -- Chạy bằng: python -m backend.database.init_db
 
+CREATE TABLE IF NOT EXISTS auth_users (
+    user_id        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    username       VARCHAR(64)     NOT NULL,
+    password_hash  VARCHAR(255)    NOT NULL,
+    role           VARCHAR(20)     NOT NULL,
+    is_active      TINYINT(1)      NOT NULL DEFAULT 1,
+    created_at     DATETIME(3)     NOT NULL,
+    PRIMARY KEY (user_id),
+    UNIQUE KEY uq_auth_users_username (username),
+    INDEX idx_auth_users_role_active (role, is_active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    session_hash  CHAR(64)        NOT NULL,
+    user_id       BIGINT UNSIGNED NOT NULL,
+    csrf_token    VARCHAR(64)     NOT NULL,
+    created_at    DATETIME(3)    NOT NULL,
+    expires_at    DATETIME(3)    NOT NULL,
+    revoked_at    DATETIME(3)    NULL,
+    PRIMARY KEY (session_hash),
+    INDEX idx_auth_sessions_expiry (expires_at),
+    INDEX idx_auth_sessions_user (user_id),
+    CONSTRAINT fk_auth_sessions_user FOREIGN KEY (user_id)
+        REFERENCES auth_users (user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS remote_sessions (
+    session_id      CHAR(36)        NOT NULL,
+    actor_user_id   BIGINT UNSIGNED NOT NULL,
+    client_id       VARCHAR(100)    NOT NULL,
+    status          VARCHAR(20)     NOT NULL,
+    started_at      DATETIME(3)     NOT NULL,
+    expires_at      DATETIME(3)     NOT NULL,
+    ended_at        DATETIME(3)     NULL,
+    end_reason      VARCHAR(64)     NULL,
+    PRIMARY KEY (session_id),
+    INDEX idx_remote_sessions_actor (actor_user_id, started_at),
+    INDEX idx_remote_sessions_client (client_id, started_at),
+    INDEX idx_remote_sessions_expiry (status, expires_at),
+    CONSTRAINT fk_remote_sessions_actor FOREIGN KEY (actor_user_id)
+        REFERENCES auth_users (user_id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS remote_audit_events (
+    audit_id        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    session_id      CHAR(36)        NULL,
+    actor_user_id   BIGINT UNSIGNED NOT NULL,
+    client_id       VARCHAR(100)    NOT NULL,
+    action          VARCHAR(40)     NOT NULL,
+    target_path     VARCHAR(1024)   NULL,
+    outcome         VARCHAR(32)     NOT NULL,
+    file_size       BIGINT UNSIGNED NULL,
+    occurred_at     DATETIME(3)     NOT NULL,
+    PRIMARY KEY (audit_id),
+    INDEX idx_remote_audit_session (session_id, occurred_at),
+    INDEX idx_remote_audit_actor (actor_user_id, occurred_at),
+    CONSTRAINT fk_remote_audit_session FOREIGN KEY (session_id)
+        REFERENCES remote_sessions (session_id) ON DELETE SET NULL,
+    CONSTRAINT fk_remote_audit_actor FOREIGN KEY (actor_user_id)
+        REFERENCES auth_users (user_id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS clients (
     client_id     VARCHAR(100)    NOT NULL,
     mac_address   VARCHAR(32)     NULL,

@@ -148,7 +148,7 @@ class TcpServerTests(unittest.TestCase):
         blocked = self.runtime.commands.send_command(
             client_id="pc-01",
             command_id="cmd-3",
-            command_type="SHUTDOWN",
+            command_type="SHELL",
         )
         self.assertEqual(blocked["status"], "REJECTED")
 

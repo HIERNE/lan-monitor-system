@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icon } from '../Icons';
 import { useApp } from '../../context/AppContext';
 import { COMMAND_META, COMMAND_TYPES, STATUS_ONLINE, formatClockTime } from '../../services/api';
@@ -8,17 +8,27 @@ import { COMMAND_META, COMMAND_TYPES, STATUS_ONLINE, formatClockTime } from '../
  * Giao diện 4 thẻ lệnh theo chuẩn thiết kế + thanh gửi PING_TEST tùy chỉnh tham số.
  */
 export default function CommandForm({ client, onSendCommand }) {
-  const { settings, commands, setScreenModalClient, setActivePage } = useApp();
+  const { settings, commands, user, setScreenModalClient, setActivePage } = useApp();
   const [echoText, setEchoText] = useState('pong');
   const [pendingConfirm, setPendingConfirm] = useState(null);
   const [sending, setSending] = useState(false);
 
-  if (!client) return null;
+  useEffect(() => {
+    setPendingConfirm(null);
+  }, [client?.client_id]);
+
+  if (!client || !['operator', 'admin'].includes(user?.role)) return null;
+  const isAdmin = user.role === 'admin';
+  const isPowerAction = (type) =>
+    type === COMMAND_TYPES.RESTART || type === COMMAND_TYPES.SHUTDOWN;
+  const canRunCommand = (meta) =>
+    Boolean(meta && (meta.midtermAllowed || (isAdmin && isPowerAction(meta.type))));
+  const powerActionDelay = pendingConfirm === COMMAND_TYPES.RESTART ? 20 : 60;
   const isOffline = client.status !== STATUS_ONLINE;
   const latestCmd = commands.find((c) => c.client_id === client.client_id);
 
   const runCommand = async (meta) => {
-    if (!meta?.midtermAllowed) return;
+    if (!canRunCommand(meta) || isOffline) return;
     setPendingConfirm(null);
     setSending(true);
     try {
@@ -40,9 +50,11 @@ export default function CommandForm({ client, onSendCommand }) {
       setScreenModalClient(client);
       return;
     }
-    if (isOffline || !meta.midtermAllowed) return;
+    if (isOffline || !canRunCommand(meta)) return;
 
-    if (meta.needsConfirm && settings.confirmBeforeShutdown && pendingConfirm !== meta.type) {
+    const needsConfirmation =
+      isPowerAction(meta.type) || (meta.needsConfirm && settings.confirmBeforeShutdown);
+    if (needsConfirmation && pendingConfirm !== meta.type) {
       setPendingConfirm(meta.type);
       return;
     }
@@ -64,7 +76,8 @@ export default function CommandForm({ client, onSendCommand }) {
 
       <div className="command-grid">
         {COMMAND_META.map((meta) => {
-          const disabled = sending || (!meta.opensModal && (isOffline || !meta.midtermAllowed));
+          const canRun = canRunCommand(meta);
+          const disabled = sending || (!meta.opensModal && (isOffline || !canRun));
           return (
             <button
               type="button"
@@ -73,8 +86,10 @@ export default function CommandForm({ client, onSendCommand }) {
               disabled={disabled}
               onClick={() => handleCardClick(meta)}
               title={
-                !meta.midtermAllowed && !meta.opensModal
-                  ? 'Backend hiện chỉ cho phép PING_TEST'
+                !canRun && isPowerAction(meta.type)
+                  ? 'Chỉ Admin được gửi lệnh nguồn'
+                  : !canRun && !meta.opensModal
+                    ? 'Lệnh này hiện chưa được bật'
                   : meta.desc
               }
             >
@@ -94,8 +109,13 @@ export default function CommandForm({ client, onSendCommand }) {
       {pendingConfirm && (
         <div className="confirm-banner">
           <span>
-            Xác nhận gửi lệnh <strong>{pendingConfirm}</strong> tới <strong>{client.hostname}</strong> ({client.ip_address || client.client_id})?
-            <em className="confirm-note"> Lưu ý: Server giữa kỳ chỉ mở allowlist PING_TEST.</em>
+            Xác nhận <strong>{isPowerAction(pendingConfirm) ? 'lên lịch' : 'gửi'}</strong> lệnh{' '}
+            <strong>{pendingConfirm}</strong> tới <strong>{client.hostname}</strong> ({client.ip_address || client.client_id})?
+            {isPowerAction(pendingConfirm) && (
+              <em className="confirm-note">
+                {' '}Agent sẽ chờ {powerActionDelay} giây; người tại máy có thể hủy bằng lệnh <code>shutdown /a</code>.
+              </em>
+            )}
           </span>
           <div className="confirm-actions">
             <button type="button" className="secondary-button" onClick={() => setPendingConfirm(null)}>
@@ -106,7 +126,7 @@ export default function CommandForm({ client, onSendCommand }) {
               className="danger-button"
               onClick={() => runCommand(COMMAND_META.find((m) => m.type === pendingConfirm))}
             >
-              Xác nhận gửi
+              {isPowerAction(pendingConfirm) ? 'Xác nhận lên lịch' : 'Xác nhận gửi'}
             </button>
           </div>
         </div>

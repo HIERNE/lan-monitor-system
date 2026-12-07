@@ -9,14 +9,25 @@ Một lần recv có thể chỉ là một phần dòng, hoặc chứa nhiều d
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import math
 from dataclasses import dataclass
 from datetime import datetime
 
 
-INBOUND_TYPES = frozenset({"monitor", "heartbeat", "command_result"})
+INBOUND_TYPES = frozenset({"monitor", "heartbeat", "command_result", "remote_access"})
 COMMAND_RESULT_STATUS = frozenset({"SUCCESS", "FAILED"})
+REMOTE_ACCESS_KINDS = frozenset({
+    "response",
+    "screen_frame",
+    "screen_error",
+    "download_begin",
+    "download_chunk",
+    "download_end",
+    "session_closed",
+})
 MONITOR_FIELDS = {
     "ip_address": ("str", False),
     "mac_address": ("str", False),
@@ -158,6 +169,65 @@ def _validate_data(message_type: str, data: dict) -> ParseError | None:
                 return ParseError("invalid_field", "result_message phải là chuỗi")
         if "finished_at" in data and not _is_iso(data["finished_at"]):
             return ParseError("invalid_field", "finished_at phải là thời gian ISO-8601")
+    if message_type == "remote_access":
+        session_id = _clean_text(data.get("session_id"), 64)
+        kind = data.get("kind")
+        if session_id is None or not isinstance(kind, str) or kind not in REMOTE_ACCESS_KINDS:
+            return ParseError("invalid_field", "remote_access cần session_id và kind hợp lệ")
+        data["session_id"] = session_id
+        request_id = _clean_text(data.get("request_id"), 64)
+        if kind in {"response", "download_begin", "download_chunk", "download_end"} and request_id is None:
+            return ParseError("invalid_field", "remote_access cần request_id")
+        if request_id is not None:
+            data["request_id"] = request_id
+        if kind == "response":
+            if not isinstance(data.get("ok"), bool):
+                return ParseError("invalid_field", "response cần trường ok dạng boolean")
+            if data["ok"] and not isinstance(data.get("payload", {}), dict):
+                return ParseError("invalid_field", "response payload phải là object")
+            if not data["ok"] and not isinstance(data.get("error", ""), str):
+                return ParseError("invalid_field", "response error phải là chuỗi")
+        if "frame" in data and (
+            not isinstance(data["frame"], str) or len(data["frame"]) > 48_000
+        ):
+            return ParseError("invalid_field", "frame vượt giới hạn")
+        if kind == "screen_frame" and not isinstance(data.get("frame"), str):
+            return ParseError("invalid_field", "screen_frame cần frame")
+        if "content" in data and (
+            not isinstance(data["content"], str) or len(data["content"]) > 42_000
+        ):
+            return ParseError("invalid_field", "content vượt giới hạn")
+        if kind == "download_begin":
+            if (
+                not isinstance(data.get("size"), int)
+                or isinstance(data.get("size"), bool)
+                or not 0 <= data["size"] <= 5 * 1024 * 1024
+                or not isinstance(data.get("chunk_count"), int)
+                or isinstance(data.get("chunk_count"), bool)
+                or not 1 <= data["chunk_count"] <= 200
+                or not isinstance(data.get("filename"), str)
+                or not data["filename"]
+                or len(data["filename"]) > 255
+            ):
+                return ParseError("invalid_field", "download_begin thiếu metadata hợp lệ")
+        if kind == "download_chunk":
+            if (
+                not isinstance(data.get("chunk_index"), int)
+                or isinstance(data.get("chunk_index"), bool)
+                or data["chunk_index"] < 0
+                or not isinstance(data.get("content"), str)
+            ):
+                return ParseError("invalid_field", "download_chunk cần chunk_index")
+            try:
+                decoded = base64.b64decode(data.get("content", ""), validate=True)
+            except (binascii.Error, ValueError):
+                return ParseError("invalid_field", "download_chunk content không phải base64 hợp lệ")
+            if len(decoded) > 30 * 1024:
+                return ParseError("invalid_field", "download_chunk vượt giới hạn")
+        if kind == "screen_error" and not isinstance(data.get("detail", ""), str):
+            return ParseError("invalid_field", "screen_error detail phải là chuỗi")
+        if kind == "session_closed" and not isinstance(data.get("reason", ""), str):
+            return ParseError("invalid_field", "session_closed reason phải là chuỗi")
     return None
 
 

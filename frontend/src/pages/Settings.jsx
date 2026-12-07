@@ -1,18 +1,44 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from '../components/Icons';
 import { DEFAULT_SETTINGS, useApp } from '../context/AppContext';
+import { createUser, getUsers, updateUser } from '../services/api';
 
 /**
  * pages/Settings.jsx - Trang Cài đặt hệ thống theo chuẩn thiết kế.
  * Lưu cấu hình vào localStorage và áp dụng trực tiếp cho WebSocket, cảnh báo và xác nhận lệnh.
  */
 export default function Settings() {
-  const { settings, updateSettings, health, connectionMode, refreshAll, isRefreshing } = useApp();
+  const { settings, updateSettings, health, connectionMode, refreshAll, isRefreshing, user, csrfToken } = useApp();
   const [draft, setDraft] = useState(settings);
+  const [users, setUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [userError, setUserError] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState('viewer');
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (user?.role !== 'admin') return undefined;
+    let active = true;
+    setUsersLoading(true);
+    getUsers()
+      .then((result) => {
+        if (active) setUsers(result);
+      })
+      .catch((error) => {
+        if (active) setUserError(error.message || 'Không thể tải danh sách tài khoản');
+      })
+      .finally(() => {
+        if (active) setUsersLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.role]);
 
   const isDirty = JSON.stringify(draft) !== JSON.stringify(settings);
 
@@ -27,6 +53,35 @@ export default function Settings() {
   const handleReset = () => {
     setDraft(DEFAULT_SETTINGS);
     updateSettings(DEFAULT_SETTINGS);
+  };
+
+  const handleCreateUser = async (event) => {
+    event.preventDefault();
+    setUserError('');
+    try {
+      const created = await createUser({
+        username: newUsername,
+        password: newPassword,
+        role: newRole,
+        csrfToken,
+      });
+      setUsers((previous) => [...previous, created]);
+      setNewUsername('');
+      setNewPassword('');
+      setNewRole('viewer');
+    } catch (error) {
+      setUserError(error.message || 'Không thể tạo tài khoản');
+    }
+  };
+
+  const handleUserChange = async (username, changes) => {
+    setUserError('');
+    try {
+      const updated = await updateUser(username, changes, csrfToken);
+      setUsers((previous) => previous.map((item) => (item.username === username ? updated : item)));
+    } catch (error) {
+      setUserError(error.message || 'Không thể cập nhật tài khoản');
+    }
   };
 
   return (
@@ -138,6 +193,82 @@ export default function Settings() {
           </div>
         </article>
       </section>
+
+      {user?.role === 'admin' && (
+        <section className="panel settings-health-card account-management">
+          <div className="panel-heading">
+            <div>
+              <h2>Quản lý tài khoản</h2>
+              <p>Tạo tài khoản và gán quyền Viewer, Operator hoặc Admin.</p>
+            </div>
+          </div>
+          {userError && <p className="account-error" role="alert">{userError}</p>}
+          <form className="account-create-form" onSubmit={handleCreateUser}>
+            <label>
+              <span>Tên đăng nhập</span>
+              <input
+                value={newUsername}
+                onChange={(event) => setNewUsername(event.target.value)}
+                minLength={3}
+                maxLength={64}
+                required
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              <span>Mật khẩu tạm thời (tối thiểu 12 ký tự)</span>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                minLength={12}
+                maxLength={256}
+                required
+                autoComplete="new-password"
+              />
+            </label>
+            <label>
+              <span>Vai trò</span>
+              <select value={newRole} onChange={(event) => setNewRole(event.target.value)}>
+                <option value="viewer">Viewer — chỉ xem</option>
+                <option value="operator">Operator — gửi lệnh được phép</option>
+                <option value="admin">Admin — quản trị</option>
+              </select>
+            </label>
+            <button type="submit" className="primary-button">Tạo tài khoản</button>
+          </form>
+          <div className="account-list">
+            {usersLoading ? (
+              <p>Đang tải tài khoản...</p>
+            ) : (
+              users.map((account) => (
+                <div className="account-row" key={account.user_id}>
+                  <strong>{account.username}{account.username === user.username ? ' (bạn)' : ''}</strong>
+                  <select
+                    aria-label={`Vai trò ${account.username}`}
+                    value={account.role}
+                    disabled={account.username === user.username}
+                    onChange={(event) => handleUserChange(account.username, { role: event.target.value })}
+                  >
+                    <option value="viewer">Viewer</option>
+                    <option value="operator">Operator</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <label className="account-active">
+                    <input
+                      type="checkbox"
+                      checked={account.is_active}
+                      disabled={account.username === user.username}
+                      onChange={(event) => handleUserChange(account.username, { is_active: event.target.checked })}
+                    />
+                    Đang hoạt động
+                  </label>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Thông tin hạ tầng Backend trực tiếp */}
       <section className="panel settings-health-card">

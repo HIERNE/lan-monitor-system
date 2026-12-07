@@ -33,14 +33,23 @@ MSG_MONITOR = "monitor"
 MSG_HEARTBEAT = "heartbeat"
 MSG_COMMAND = "command"
 MSG_COMMAND_RESULT = "command_result"
-MESSAGE_TYPES = (MSG_MONITOR, MSG_HEARTBEAT, MSG_COMMAND, MSG_COMMAND_RESULT)
+MSG_REMOTE_ACCESS = "remote_access"
+MESSAGE_TYPES = (MSG_MONITOR, MSG_HEARTBEAT, MSG_COMMAND, MSG_COMMAND_RESULT, MSG_REMOTE_ACCESS)
 
 CMD_PING_TEST = "PING_TEST"      # lệnh mô phỏng, an toàn (giai đoạn giữa kỳ)
 CMD_SHUTDOWN = "SHUTDOWN"
 CMD_RESTART = "RESTART"
 CMD_SCREEN = "SCREEN"
 CMD_GET_CONFIG = "GET_CONFIG"    # MOD-1.6.7 gửi cấu hình thiết bị
-COMMAND_TYPES = (CMD_PING_TEST, CMD_SHUTDOWN, CMD_RESTART, CMD_SCREEN, CMD_GET_CONFIG)
+CMD_REMOTE_ACCESS = "REMOTE_ACCESS"
+COMMAND_TYPES = (
+    CMD_PING_TEST,
+    CMD_SHUTDOWN,
+    CMD_RESTART,
+    CMD_SCREEN,
+    CMD_GET_CONFIG,
+    CMD_REMOTE_ACCESS,
+)
 
 # Khớp hợp đồng trong README của nhóm: status viết HOA (ví dụ "SUCCESS").
 STATUS_SUCCESS = "SUCCESS"
@@ -82,6 +91,7 @@ _CHECKS = {
     _PCT: lambda v: _is_num(v) and 0 <= v <= 100,
     _ISO: _is_iso,
     _DICT: lambda v: isinstance(v, dict),
+    "bool": lambda v: isinstance(v, bool),
 }
 
 # trường -> (kiểu, cho phép null)
@@ -127,18 +137,39 @@ COMMAND_RESULT_FIELDS = {
     "exit_code": (_INT, True),
     "finished_at": (_ISO, False),
 }
+REMOTE_ACCESS_FIELDS = {
+    "client_id": (_ID, False),
+    "session_id": (_STR, False),
+    "kind": (_STR, False),
+    "request_id": (_STR, True),
+    "token": (_STR, True),
+    "ok": ("bool", True),
+    "payload": (_DICT, True),
+    "error": (_STR, True),
+    "frame": (_STR, True),
+    "filename": (_STR, True),
+    "path": (_STR, True),
+    "size": (_UINT, True),
+    "chunk_count": (_UINT, True),
+    "chunk_index": (_UINT, True),
+    "content": (_STR, True),
+    "reason": (_STR, True),
+    "detail": (_STR, True),
+}
 # Trường được phép vắng mặt (Server có thể chỉ gửi/nhận bộ tối thiểu theo README).
 # Nếu có mặt thì vẫn bị kiểm tra kiểu/giá trị như bình thường.
 _OPTIONAL = {
     MSG_HEARTBEAT: frozenset({"sent_at"}),
     MSG_COMMAND: frozenset({"client_id", "parameter", "sent_at"}),
     MSG_COMMAND_RESULT: frozenset({"result_message", "exit_code", "finished_at"}),
+    MSG_REMOTE_ACCESS: frozenset(REMOTE_ACCESS_FIELDS) - {"client_id", "session_id", "kind"},
 }
 _SPECS = {
     MSG_MONITOR: MONITOR_FIELDS,
     MSG_HEARTBEAT: HEARTBEAT_FIELDS,
     MSG_COMMAND: COMMAND_FIELDS,
     MSG_COMMAND_RESULT: COMMAND_RESULT_FIELDS,
+    MSG_REMOTE_ACCESS: REMOTE_ACCESS_FIELDS,
 }
 
 
@@ -184,6 +215,20 @@ def validate_message(message: Any) -> dict:
     elif msg_type == MSG_COMMAND_RESULT:
         if data["status"] not in RESULT_STATUSES:
             raise ProtocolError(f"command_result: status không hợp lệ: {data['status']!r}")
+    elif msg_type == MSG_REMOTE_ACCESS:
+        if data["kind"] not in {
+            "response", "screen_frame", "screen_error", "download_begin",
+            "download_chunk", "download_end", "session_closed",
+        }:
+            raise ProtocolError("remote_access: kind không hợp lệ")
+        if len(data["session_id"]) > 64:
+            raise ProtocolError("remote_access: session_id quá dài")
+        if data.get("frame") is not None and len(data["frame"]) > 48_000:
+            raise ProtocolError("remote_access: frame vượt giới hạn")
+        if data.get("content") is not None and len(data["content"]) > 42_000:
+            raise ProtocolError("remote_access: content vượt giới hạn")
+        if data.get("payload") is not None and len(json.dumps(data["payload"], ensure_ascii=False)) > 60_000:
+            raise ProtocolError("remote_access: payload vượt giới hạn")
     return message
 
 

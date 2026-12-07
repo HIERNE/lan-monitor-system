@@ -1,7 +1,7 @@
-"""MOD-2.6.4 và MOD-2.6.5: tạo command JSON và gửi tới đúng Agent đang Online.
+"""Tạo command JSON và gửi tới đúng Agent đang Online.
 
-TV4 gọi send_command() sau khi đã lưu lệnh. Bản giữa kỳ chỉ cho phép
-PING_TEST (FR-18). Không đưa lệnh shell tùy ý vào payload.
+Không đưa lệnh shell tùy ý vào payload. Lệnh nguồn chỉ được gọi từ API
+remote-access đã xác thực phiên Admin đang hoạt động.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from backend.server.connection_manager import ClientUnavailable, ConnectionManager
 
 
-ALLOWED_COMMAND_TYPES = frozenset({"PING_TEST"})
+ALLOWED_COMMAND_TYPES = frozenset({"PING_TEST", "SHUTDOWN", "RESTART"})
 
 
 class CommandManager:

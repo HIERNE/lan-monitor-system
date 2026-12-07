@@ -1,0 +1,320 @@
+"""Opt-in, visibly active, read-only remote screen and allowlisted file access."""
+
+from __future__ import annotations
+
+import base64
+import io
+import logging
+import os
+import threading
+import time
+from pathlib import Path, PurePosixPath
+from typing import Callable
+
+from PIL import Image, ImageGrab
+
+from backend.agent.tcp_client import TcpClient
+
+log = logging.getLogger(__name__)
+MAX_SESSION_SECONDS = 15 * 60
+MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024
+MAX_PREVIEW_BYTES = 8 * 1024
+DOWNLOAD_CHUNK_BYTES = 30 * 1024
+SAFE_PREVIEW_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".log"}
+MAX_FRAME_BASE64_BYTES = 48_000
+
+
+class RemoteAccessError(ValueError):
+    pass
+
+
+class AgentRemoteAccess:
+    def __init__(
+        self,
+        client: TcpClient,
+        client_id: str,
+        token: str,
+        *,
+        enabled: bool,
+        consented: bool,
+        file_roots: list[str],
+        set_tray_session: Callable[[bool, str], None] | None = None,
+    ) -> None:
+        self.client = client
+        self.client_id = client_id
+        self.token = token
+        self.enabled = enabled and consented
+        self.set_tray_session = set_tray_session
+        self.file_roots = self._normalize_roots(file_roots)
+        self._lock = threading.Lock()
+        self._session_id: str | None = None
+        self._expires_at = 0.0
+        self._screen_enabled = False
+        self._stop_event = threading.Event()
+        self._screen_thread: threading.Thread | None = None
+
+    @staticmethod
+    def _normalize_roots(roots: list[str]) -> list[Path]:
+        normalized = []
+        for raw_root in roots:
+            root = Path(raw_root).expanduser().resolve(strict=True)
+            if not root.is_dir():
+                raise ValueError(f"AGENT_FILE_ROOTS phải trỏ tới thư mục: {raw_root}")
+            if root not in normalized:
+                normalized.append(root)
+        return normalized
+
+    def handle_command(self, parameter: dict) -> tuple[str, str, int]:
+        action = parameter.get("action")
+        session_id = parameter.get("session_id")
+        request_id = parameter.get("request_id")
+        if not isinstance(request_id, str) or len(request_id) > 64:
+            return "FAILED", "request_id không hợp lệ", 1
+        if not isinstance(session_id, str) or len(session_id) > 64:
+            self._send_response(request_id, session_id or "", False, error="session_id không hợp lệ")
+            return "FAILED", "session_id không hợp lệ", 1
+
+        try:
+            if action == "start":
+                self._start(session_id, request_id, parameter)
+            elif action == "stop":
+                self._send_response(request_id, session_id, True, {"closed": True})
+                self._stop(session_id, "admin_closed")
+            else:
+                self._require_active_session(session_id)
+                if action == "list":
+                    payload = self._list_directory(parameter)
+                    self._send_response(request_id, session_id, True, payload)
+                elif action == "preview":
+                    payload = self._preview_file(parameter)
+                    self._send_response(request_id, session_id, True, payload)
+                elif action == "download":
+                    self._download_file(request_id, session_id, parameter)
+                else:
+                    raise RemoteAccessError("Thao tác không được hỗ trợ")
+        except (OSError, ValueError, UnicodeError) as exc:
+            self._send_response(request_id, session_id, False, error=str(exc))
+            return "FAILED", str(exc), 1
+        return "SUCCESS", f"REMOTE_ACCESS {action}", 0
+
+    def stop_local(self) -> None:
+        with self._lock:
+            session_id = self._session_id
+        if session_id:
+            self._stop(session_id, "stopped_on_agent")
+
+    def stop_all(self) -> None:
+        self.stop_local()
+
+    def _start(self, session_id: str, request_id: str, parameter: dict) -> None:
+        if not self.enabled:
+            raise RemoteAccessError("Agent chưa được chủ máy cho phép remote access")
+        duration = parameter.get("duration_seconds")
+        if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= MAX_SESSION_SECONDS:
+            raise RemoteAccessError("Thời lượng phiên không hợp lệ")
+        with self._lock:
+            if self._session_id and self._expires_at > time.monotonic():
+                raise RemoteAccessError("Agent đang có phiên remote access khác")
+            self._session_id = session_id
+            self._expires_at = time.monotonic() + duration
+            self._screen_enabled = True
+            self._stop_event.clear()
+        if self.set_tray_session:
+            self.set_tray_session(True, session_id)
+        else:
+            log.warning("REMOTE SESSION ACTIVE: %s", session_id)
+        self._send_response(request_id, session_id, True, {"started": True})
+        self._screen_thread = threading.Thread(
+            target=self._screen_loop,
+            args=(session_id,),
+            name=f"remote-screen-{session_id[:8]}",
+            daemon=True,
+        )
+        self._screen_thread.start()
+
+    def _screen_loop(self, session_id: str) -> None:
+        while not self._stop_event.is_set():
+            with self._lock:
+                if self._session_id != session_id or self._expires_at <= time.monotonic():
+                    break
+                screen_enabled = self._screen_enabled
+            if screen_enabled:
+                try:
+                    frame = self._capture_frame()
+                    self._send({
+                        "kind": "screen_frame",
+                        "session_id": session_id,
+                        "frame": frame,
+                    })
+                except Exception as exc:
+                    log.warning("Không thể chụp màn hình cho phiên remote: %s", exc)
+                    self._send({
+                        "kind": "screen_error",
+                        "session_id": session_id,
+                        "detail": "Không thể chụp màn hình trên phiên desktop hiện tại",
+                    })
+            if self._stop_event.wait(1.0):
+                break
+        self._stop(session_id, "expired")
+
+    @staticmethod
+    def _capture_frame() -> str:
+        image = ImageGrab.grab()
+        image.thumbnail((960, 540), Image.Resampling.LANCZOS)
+        for quality in (55, 45, 35, 25):
+            output = io.BytesIO()
+            image.convert("RGB").save(output, format="JPEG", quality=quality, optimize=True)
+            encoded = base64.b64encode(output.getvalue()).decode("ascii")
+            if len(encoded) <= MAX_FRAME_BASE64_BYTES:
+                return encoded
+        raise RemoteAccessError("Khung hình vượt giới hạn truyền tải")
+
+    def _stop(self, session_id: str, reason: str) -> None:
+        with self._lock:
+            if self._session_id != session_id:
+                return
+            self._session_id = None
+            self._expires_at = 0.0
+            self._screen_enabled = False
+            self._stop_event.set()
+        if self.set_tray_session:
+            self.set_tray_session(False, "")
+        self._send({"kind": "session_closed", "session_id": session_id, "reason": reason})
+
+    def _require_active_session(self, session_id: str) -> None:
+        with self._lock:
+            active = self._session_id == session_id and self._expires_at > time.monotonic()
+        if not active:
+            raise RemoteAccessError("Phiên remote access không hoạt động hoặc đã hết hạn")
+
+    def _resolve_path(self, parameter: dict, *, expected: str) -> tuple[Path, Path, str]:
+        root_index = parameter.get("root_index")
+        relative = parameter.get("path", "")
+        if isinstance(root_index, bool) or not isinstance(root_index, int):
+            raise RemoteAccessError("Thư mục gốc không hợp lệ")
+        if not 0 <= root_index < len(self.file_roots):
+            raise RemoteAccessError("Thư mục không nằm trong allowlist")
+        if not isinstance(relative, str) or len(relative) > 1024 or "\\" in relative or "\x00" in relative:
+            raise RemoteAccessError("Đường dẫn không hợp lệ")
+        parts = PurePosixPath(relative).parts
+        if any(part in ("..", ".", "/") or ":" in part for part in parts):
+            raise RemoteAccessError("Đường dẫn không hợp lệ")
+
+        root = self.file_roots[root_index]
+        candidate = root.joinpath(*parts)
+        if candidate.is_symlink():
+            raise RemoteAccessError("Không cho phép truy cập symbolic link")
+        resolved = candidate.resolve(strict=True)
+        try:
+            if os.path.normcase(os.path.commonpath((str(root), str(resolved)))) != os.path.normcase(str(root)):
+                raise RemoteAccessError("Đường dẫn vượt ngoài thư mục được cho phép")
+        except ValueError as exc:
+            raise RemoteAccessError("Đường dẫn không hợp lệ") from exc
+        if expected == "directory" and not resolved.is_dir():
+            raise RemoteAccessError("Đường dẫn không phải thư mục")
+        if expected == "file" and (not resolved.is_file() or resolved.is_symlink()):
+            raise RemoteAccessError("Không tìm thấy tệp được phép")
+        return root, resolved, "/".join(parts)
+
+    def _list_directory(self, parameter: dict) -> dict:
+        if parameter.get("root_index") is None:
+            return {
+                "roots": [
+                    {"root_index": index, "label": root.name or str(root.drive)}
+                    for index, root in enumerate(self.file_roots)
+                ],
+                "entries": [],
+                "path": "",
+            }
+        root, directory, relative = self._resolve_path(parameter, expected="directory")
+        entries = []
+        for item in directory.iterdir():
+            try:
+                if item.is_symlink():
+                    continue
+                resolved = item.resolve(strict=True)
+                if os.path.commonpath((str(root), str(resolved))) != str(root):
+                    continue
+                is_directory = resolved.is_dir()
+                if not is_directory and not resolved.is_file():
+                    continue
+                entries.append({
+                    "name": item.name,
+                    "kind": "directory" if is_directory else "file",
+                    "size": None if is_directory else resolved.stat().st_size,
+                })
+            except (OSError, ValueError):
+                continue
+        entries.sort(key=lambda entry: (entry["kind"] != "directory", entry["name"].casefold()))
+        return {"roots": [], "entries": entries[:500], "path": relative}
+
+    def _preview_file(self, parameter: dict) -> dict:
+        _, file_path, relative = self._resolve_path(parameter, expected="file")
+        if file_path.suffix.lower() not in SAFE_PREVIEW_EXTENSIONS:
+            raise RemoteAccessError("Chỉ xem trước được tệp văn bản TXT, MD, CSV, JSON hoặc LOG")
+        size = file_path.stat().st_size
+        if size > MAX_PREVIEW_BYTES:
+            raise RemoteAccessError("Tệp xem trước vượt giới hạn 8 KiB")
+        content = file_path.read_bytes().decode("utf-8-sig")
+        return {"path": relative, "content": content}
+
+    def _download_file(self, request_id: str, session_id: str, parameter: dict) -> None:
+        _, file_path, relative = self._resolve_path(parameter, expected="file")
+        size = file_path.stat().st_size
+        if size > MAX_DOWNLOAD_BYTES:
+            raise RemoteAccessError("Tệp vượt giới hạn tải 5 MiB")
+        content = file_path.read_bytes()
+        if len(content) > MAX_DOWNLOAD_BYTES:
+            raise RemoteAccessError("Tệp thay đổi và vượt giới hạn tải 5 MiB")
+        chunks = [
+            content[offset:offset + DOWNLOAD_CHUNK_BYTES]
+            for offset in range(0, len(content), DOWNLOAD_CHUNK_BYTES)
+        ] or [b""]
+        self._send({
+            "kind": "download_begin",
+            "session_id": session_id,
+            "request_id": request_id,
+            "filename": file_path.name,
+            "path": relative,
+            "size": len(content),
+            "chunk_count": len(chunks),
+        })
+        for index, chunk in enumerate(chunks):
+            self._send({
+                "kind": "download_chunk",
+                "session_id": session_id,
+                "request_id": request_id,
+                "chunk_index": index,
+                "content": base64.b64encode(chunk).decode("ascii"),
+            })
+        self._send({
+            "kind": "download_end",
+            "session_id": session_id,
+            "request_id": request_id,
+        })
+
+    def _send_response(
+        self,
+        request_id: str,
+        session_id: str,
+        ok: bool,
+        payload: dict | None = None,
+        error: str | None = None,
+    ) -> None:
+        message = {
+            "kind": "response",
+            "session_id": session_id,
+            "request_id": request_id,
+            "ok": ok,
+        }
+        if payload is not None:
+            message["payload"] = payload
+        if error is not None:
+            message["error"] = error
+        self._send(message)
+
+    def _send(self, data: dict) -> None:
+        data["client_id"] = self.client_id
+        if self.token:
+            data["token"] = self.token
+        self.client.send_message({"type": "remote_access", "data": data})

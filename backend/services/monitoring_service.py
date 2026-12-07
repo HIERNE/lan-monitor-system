@@ -31,11 +31,13 @@ class DbEventHandler(ServerEventHandler):
         clients: ClientRepository | None = None,
         metrics: MetricsRepository | None = None,
         commands: CommandRepository | None = None,
+        remote_access=None,
     ) -> None:
         self.notifier = notifier
         self.clients = clients or ClientRepository()
         self.metrics = metrics or MetricsRepository()
         self.commands = commands or CommandRepository()
+        self.remote_access = remote_access
 
     # on_client_connected: chưa có hostname nên chưa ghi DB; chờ gói monitor đầu tiên.
 
@@ -83,6 +85,14 @@ class DbEventHandler(ServerEventHandler):
         else:
             log.warning("command_result cho lệnh không tồn tại: %s", data.get("command_id"))
 
+    def on_remote_access(self, event: dict) -> None:
+        if self.remote_access is None:
+            return
+        try:
+            self.remote_access.handle_agent_event(event)
+        except Exception:
+            log.exception("xử lý sự kiện remote access thất bại")
+
     def _set_offline(self, event: dict) -> None:
         client_id = event.get("client_id")
         if not client_id:
@@ -90,6 +100,8 @@ class DbEventHandler(ServerEventHandler):
         last_seen = parse_ts(event.get("last_seen"))
         with transaction() as cur:
             changed = self.clients.mark_offline(cur, client_id, last_seen)
+        if self.remote_access is not None:
+            self.remote_access.stop_client(client_id, event.get("reason", "agent_offline"))
         if changed:
             self._notify("client_offline", {"client_id": client_id,
                                             "reason": event.get("reason")})

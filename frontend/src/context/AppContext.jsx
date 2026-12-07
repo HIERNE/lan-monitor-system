@@ -6,6 +6,7 @@ import {
   getCommands,
   getHealth,
   normalizeClient,
+  scheduleClientPowerAction,
   sendCommand,
 } from '../services/api';
 import { useMonitorSocket } from '../hooks/useMonitorSocket';
@@ -75,7 +76,7 @@ function appendSample(history, sample) {
   };
 }
 
-export function AppProvider({ children }) {
+export function AppProvider({ children, user, csrfToken, onLogout }) {
   const [clients, setClients] = useState([]);
   const [metricsHistory, setMetricsHistory] = useState({});
   const [commands, setCommands] = useState([]);
@@ -88,6 +89,9 @@ export function AppProvider({ children }) {
   const [screenModalClientId, setScreenModalClientId] = useState(null);
   const [notice, setNotice] = useState('');
   const [apiError, setApiError] = useState('');
+  const [remoteFrame, setRemoteFrame] = useState(null);
+  const [remoteSessionClosed, setRemoteSessionClosed] = useState(null);
+  const [remoteScreenError, setRemoteScreenError] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [settings, setSettings] = useState(loadSavedSettings);
   const [events, setEvents] = useState([]);
@@ -160,6 +164,21 @@ export function AppProvider({ children }) {
   const handleSocketEvent = useCallback((event) => {
     const type = event?.type;
     const data = event?.data || event;
+    if (type === 'remote_screen_frame') {
+      setRemoteFrame(data);
+      setRemoteScreenError('');
+      return;
+    }
+    if (type === 'remote_screen_error') {
+      setRemoteScreenError(data);
+      return;
+    }
+    if (type === 'remote_session_closed') {
+      setRemoteSessionClosed(data);
+      setRemoteFrame((current) => (current?.session_id === data.session_id ? null : current));
+      setRemoteScreenError((current) => (current?.session_id === data.session_id ? '' : current));
+      return;
+    }
     if (!type || !data?.client_id) return;
 
     const currentSettings = settingsRef.current;
@@ -306,7 +325,14 @@ export function AppProvider({ children }) {
     const targetClient = clientsRef.current.find((c) => c.client_id === client_id);
     const hostname = targetClient?.hostname || client_id;
     try {
-      const { command } = await sendCommand({ client_id, command_type, parameter });
+      const { command } =
+        command_type === 'SHUTDOWN' || command_type === 'RESTART'
+          ? await scheduleClientPowerAction(
+              client_id,
+              command_type === 'SHUTDOWN' ? 'shutdown' : 'restart',
+              csrfToken,
+            )
+          : await sendCommand({ client_id, command_type, parameter, csrfToken });
       setCommands((previous) => [
         command,
         ...previous.filter((item) => item.command_id !== command.command_id),
@@ -330,7 +356,7 @@ export function AppProvider({ children }) {
       notify(`Lỗi gửi lệnh: ${message}`);
       return null;
     }
-  }, [notify, pushEvent]);
+  }, [csrfToken, notify, pushEvent]);
 
   const updateSettings = useCallback((next) => {
     const sanitized = {
@@ -381,6 +407,9 @@ export function AppProvider({ children }) {
 
   const value = {
     clients,
+    user,
+    csrfToken,
+    onLogout,
     metricsHistory,
     commands,
     health,
@@ -400,6 +429,9 @@ export function AppProvider({ children }) {
     notice,
     notify,
     apiError,
+    remoteFrame,
+    remoteSessionClosed,
+    remoteScreenError,
     isRefreshing,
     connectionMode,
     lastSyncAt,

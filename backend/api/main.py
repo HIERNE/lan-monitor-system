@@ -18,16 +18,22 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from backend.api.routes import clients, commands, metrics
+from backend.api.routes import auth, clients, commands, metrics
+from backend.api.routes import remote_access as remote_access_routes
 from backend.api.websocket import WebSocketManager
+from backend.auth import repository as auth_repository
+from backend.auth.dependencies import SESSION_COOKIE_NAME
+from backend.auth.security import token_digest
 from backend.database import db_connection
 from backend.logging_config import configure_logging
 from backend.repositories.client_repository import ClientRepository
 from backend.server.main import PROJECT_ROOT, build_runtime, load_env_file
 from backend.services.monitoring_service import DbEventHandler
+from backend.services.remote_access import RemoteAccessManager
 
 log = logging.getLogger(__name__)
 ws_manager = WebSocketManager()
+remote_access_manager = RemoteAccessManager()
 
 
 @asynccontextmanager
@@ -41,18 +47,28 @@ async def lifespan(app: FastAPI):
     except mysql.connector.Error as exc:
         log.error("MySQL chưa sẵn sàng khi khởi động: %s", exc)
 
-    runtime = build_runtime(handler=DbEventHandler(notifier=ws_manager.notify_threadsafe))
+    runtime = build_runtime(
+        handler=DbEventHandler(
+            notifier=ws_manager.notify_threadsafe,
+            remote_access=remote_access_manager,
+        )
+    )
+    remote_access_manager.bind(runtime.connections, ws_manager.notify_user_threadsafe)
+    remote_access_manager.start_expiry_worker()
     runtime.server.start_background()
     app.state.runtime = runtime
+    app.state.remote_access = remote_access_manager
     log.info("TCP Server lắng nghe cổng %s", runtime.server.bound_port)
     try:
         yield
     finally:
+        remote_access_manager.stop()
         runtime.server.stop()
 
 
 app = FastAPI(title="LAN Monitor API", version="1.0.0", lifespan=lifespan)
 
+load_env_file(PROJECT_ROOT / ".env")
 origins = os.environ.get(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 )
@@ -61,10 +77,13 @@ app.add_middleware(
     allow_origins=[o.strip() for o in origins.split(",") if o.strip()],
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_credentials=True,
 )
+app.include_router(auth.router)
 app.include_router(clients.router)
 app.include_router(metrics.router)
 app.include_router(commands.router)
+app.include_router(remote_access_routes.router)
 
 
 @app.exception_handler(mysql.connector.Error)
@@ -87,10 +106,30 @@ def health(request: Request):
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
-    await ws_manager.connect(ws)
+    origin = ws.headers.get("origin")
+    allowed_origins = {o.strip() for o in origins.split(",") if o.strip()}
+    if origin and origin not in allowed_origins:
+        await ws.close(code=1008)
+        return
+    token = ws.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        await ws.close(code=1008)
+        return
+    session_hash = token_digest(token)
+    session = auth_repository.get_active_session(session_hash)
+    if session is None:
+        await ws.close(code=1008)
+        return
+
+    await ws_manager.connect(ws, int(session["user_id"]))
     try:
         while True:
-            await ws.receive_text()  # giữ kết nối; React không cần gửi gì
+            try:
+                await asyncio.wait_for(ws.receive_text(), timeout=30)
+            except asyncio.TimeoutError:
+                if auth_repository.get_active_session(session_hash) is None:
+                    await ws.close(code=1008)
+                    return
     except WebSocketDisconnect:
         pass
     finally:

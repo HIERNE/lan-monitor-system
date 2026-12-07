@@ -111,6 +111,27 @@ class ParseMessageTests(unittest.TestCase):
             self.assertNotIsInstance(allowed, ParseError)
             self.assertNotIn("token", allowed.data)
 
+    def test_remote_access_events_require_session_kind_and_agent_token(self):
+        message = {
+            "type": "remote_access",
+            "data": {
+                "client_id": "agent-pc-01",
+                "session_id": "session-01",
+                "kind": "screen_frame",
+                "frame": "aGVsbG8=",
+                "token": "shared-secret",
+            },
+        }
+        denied = parse_message(json.dumps(message).encode(), agent_token="wrong")
+        self.assertEqual(denied.code, "unauthorized")
+        accepted = parse_message(json.dumps(message).encode(), agent_token="shared-secret")
+        self.assertEqual(accepted.message_type, "remote_access")
+        self.assertNotIn("token", accepted.data)
+
+        message["data"]["kind"] = "shell"
+        invalid = parse_message(json.dumps(message).encode(), agent_token="shared-secret")
+        self.assertEqual(invalid.code, "invalid_field")
+
 
 if __name__ == "__main__":
     unittest.main()

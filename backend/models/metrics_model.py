@@ -2,7 +2,7 @@
 backend/models/metrics_model.py - Mẫu thông số tài nguyên tại một thời điểm.
 Người phụ trách: TV1 (Hậu).
 
-Tương ứng một dòng của bảng client_metrics (dữ liệu lịch sử, chỉ thêm mới).
+Tương ứng một dòng hiện tại của bảng client_metrics (mỗi client_id một dòng, cập nhật khi nhận mẫu mới).
 Đơn vị: dung lượng = byte, phần trăm = 0..100, thời gian = ISO-8601 UTC.
 Model chỉ giữ dữ liệu; không truy cập CSDL, không biết gì về socket/giao diện.
 """

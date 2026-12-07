@@ -1,14 +1,15 @@
-"""REST: gửi lệnh tới Agent và xem lịch sử (FR-17, FR-18).
+"""REST: gửi lệnh Agent thông thường và xem lịch sử.
 
-Bản giữa kỳ chỉ cho phép PING_TEST; không có lệnh shell tùy ý.
+Lệnh nguồn chỉ được gửi qua các endpoint Admin-only trong remote-access.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from backend.auth.dependencies import AuthenticatedUser, require_roles
 from backend.api.schemas.command_schema import CommandCreate, CommandOut
 from backend.repositories.client_repository import ClientRepository
 from backend.repositories.command_repository import MAX_LIMIT, CommandRepository
@@ -17,10 +18,21 @@ from backend.server.command_manager import ALLOWED_COMMAND_TYPES
 router = APIRouter(prefix="/api", tags=["commands"])
 _clients = ClientRepository()
 _commands = CommandRepository()
+_REMOTE_POWER_COMMANDS = frozenset({"SHUTDOWN", "RESTART"})
 
 
 @router.post("/clients/{client_id}/commands", response_model=CommandOut, status_code=202)
-def send_command(client_id: str, body: CommandCreate, request: Request):
+def send_command(
+    client_id: str,
+    body: CommandCreate,
+    request: Request,
+    _: AuthenticatedUser = Depends(require_roles("operator", "admin", csrf=True)),
+):
+    if body.command_type in _REMOTE_POWER_COMMANDS:
+        raise HTTPException(
+            422,
+            "SHUTDOWN/RESTART chỉ được gửi qua API remote-access dành cho Admin",
+        )
     if body.command_type not in ALLOWED_COMMAND_TYPES:
         raise HTTPException(422, f"command_type phải thuộc {sorted(ALLOWED_COMMAND_TYPES)}")
     if not _clients.exists(client_id):
@@ -43,12 +55,19 @@ def send_command(client_id: str, body: CommandCreate, request: Request):
 
 
 @router.get("/commands", response_model=list[CommandOut])
-def list_commands(client_id: str | None = None, limit: int = Query(100, ge=1, le=MAX_LIMIT)):
+def list_commands(
+    client_id: str | None = None,
+    limit: int = Query(100, ge=1, le=MAX_LIMIT),
+    _: AuthenticatedUser = Depends(require_roles("viewer", "operator", "admin")),
+):
     return [CommandOut.from_row(row) for row in _commands.list_recent(client_id, limit)]
 
 
 @router.get("/commands/{command_id}", response_model=CommandOut)
-def get_command(command_id: str):
+def get_command(
+    command_id: str,
+    _: AuthenticatedUser = Depends(require_roles("viewer", "operator", "admin")),
+):
     row = _commands.get(command_id)
     if row is None:
         raise HTTPException(404, "Không tìm thấy lệnh")

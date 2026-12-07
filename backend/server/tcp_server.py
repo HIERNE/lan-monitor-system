@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import socket
+import ssl
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -27,6 +28,8 @@ class ServerConfig:
     recv_bytes: int = 4096
     heartbeat_timeout_sec: float = 30.0
     agent_token: str = ""
+    tls_certfile: str = ""
+    tls_keyfile: str = ""
 
     @staticmethod
     def from_env(env: dict[str, str] | None = None) -> "ServerConfig":
@@ -46,6 +49,8 @@ class ServerConfig:
                 "HEARTBEAT_TIMEOUT_SEC",
             ),
             agent_token=source.get("AGENT_TOKEN", "").strip(),
+            tls_certfile=source.get("TCP_TLS_CERTFILE", "").strip(),
+            tls_keyfile=source.get("TCP_TLS_KEYFILE", "").strip(),
         )
 
 
@@ -63,6 +68,7 @@ class TcpServer:
         self.commands = commands
         self.bound_port = config.port
         self._listener: socket.socket | None = None
+        self._tls_context: ssl.SSLContext | None = None
         self._stop = threading.Event()
         self._timeout_thread: threading.Thread | None = None
         self._accept_thread: threading.Thread | None = None
@@ -106,6 +112,13 @@ class TcpServer:
     def _open_listener(self) -> None:
         if self._listener is not None:
             return
+        if bool(self.config.tls_certfile) != bool(self.config.tls_keyfile):
+            raise ValueError("TCP_TLS_CERTFILE và TCP_TLS_KEYFILE phải được cấu hình cùng nhau")
+        if self.config.tls_certfile:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(self.config.tls_certfile, self.config.tls_keyfile)
+            self._tls_context = context
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
@@ -133,6 +146,14 @@ class TcpServer:
                 continue
             peer_ip = addr[0]
             peer_port = int(addr[1]) if len(addr) > 1 else 0
+            if self._tls_context is not None:
+                try:
+                    conn.settimeout(5.0)
+                    conn = self._tls_context.wrap_socket(conn, server_side=True)
+                except (OSError, ssl.SSLError):
+                    log.warning("TLS handshake thất bại với %s:%s", peer_ip, peer_port)
+                    conn.close()
+                    continue
             session = self.connections.try_accept(
                 conn,
                 peer_ip,

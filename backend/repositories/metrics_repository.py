@@ -1,4 +1,4 @@
-"""Bảng client_metrics: lịch sử CPU/RAM/ổ đĩa, chỉ thêm mới (TV4)."""
+"""Bảng client_metrics: mẫu CPU/RAM/ổ đĩa mới nhất cho mỗi máy (TV4)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,17 @@ class MetricsRepository:
                  disk_used, disk_free, disk_usage, uptime_seconds,
                  collected_at, received_at)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                cpu_usage = VALUES(cpu_usage),
+                ram_used = VALUES(ram_used),
+                ram_free = VALUES(ram_free),
+                ram_usage = VALUES(ram_usage),
+                disk_used = VALUES(disk_used),
+                disk_free = VALUES(disk_free),
+                disk_usage = VALUES(disk_usage),
+                uptime_seconds = VALUES(uptime_seconds),
+                collected_at = VALUES(collected_at),
+                received_at = VALUES(received_at)
             """,
             (
                 data["client_id"],

@@ -72,16 +72,19 @@ class TestRepositoryAndHandler(MySqlTestCase):
         self.assertEqual(latest["cpu_usage"], 12.5)
         self.assertEqual(latest["disk_used"], 200000000000)
 
-    def test_monitor_twice_keeps_one_client_two_metrics(self):
+    def test_monitor_twice_keeps_only_latest_metric(self):
         start = utcnow()
         self.handler.on_monitor(_event(self._monitor(), start))
         self.handler.on_monitor(
-            _event(self._monitor(hostname="PC-RENAMED", cpu_usage=50.0),
-                   start + timedelta(seconds=60))
+            _event(
+                self._monitor(hostname="PC-RENAMED", cpu_usage=50.0),
+                start + timedelta(seconds=60),
+            )
         )
         self.assertEqual(len(self.clients.list_all()) >= 1, True)
         self.assertEqual(self.clients.get(CLIENT_ID)["hostname"], "PC-RENAMED")
-        self.assertEqual(self.metrics.count_for_client(CLIENT_ID), 2)
+        self.assertEqual(self.metrics.count_for_client(CLIENT_ID), 1)
+        self.assertEqual(self.metrics.latest(CLIENT_ID)["cpu_usage"], 50.0)
 
     def test_missing_optional_fields_keep_old_values(self):
         self.handler.on_monitor(_event(self._monitor()))
@@ -123,18 +126,62 @@ class TestRepositoryAndHandler(MySqlTestCase):
             "client_id": CLIENT_ID, "command_id": "TEST-cmd-1", "status": "SUCCESS",
             "result_message": "pong", "exit_code": 0}})
         row = self.commands.get("TEST-cmd-1")
-        self.assertEqual((row["status"], row["result_message"], row["exit_code"]),
-                         ("SUCCESS", "pong", 0))
+        self.assertEqual(
+            (row["status"], row["result_message"], row["exit_code"]),
+            ("SUCCESS", "pong", 0),
+        )
         self.assertIsNotNone(row["completed_at"])
 
-    def test_metrics_limit_is_capped(self):
+    def test_metric_db_interval_keeps_latest_written_sample(self):
         start = utcnow()
-        for index in range(3):
+        for index, cpu_usage in enumerate((10.0, 20.0, 30.0)):
             self.handler.on_monitor(
-                _event(self._monitor(), start + timedelta(seconds=index * 60))
+                _event(
+                    self._monitor(cpu_usage=cpu_usage),
+                    start + timedelta(seconds=index * 10),
+                )
             )
-        self.assertEqual(len(self.metrics.list_for_client(CLIENT_ID, limit=2)), 2)
-        self.assertEqual(len(self.metrics.list_for_client(CLIENT_ID, limit=10**9)), 3)
+        self.assertEqual(self.metrics.count_for_client(CLIENT_ID), 1)
+        self.assertEqual(self.metrics.latest(CLIENT_ID)["cpu_usage"], 10.0)
+
+        self.handler.on_monitor(
+            _event(self._monitor(cpu_usage=40.0), start + timedelta(seconds=60))
+        )
+        self.assertEqual(self.metrics.count_for_client(CLIENT_ID), 1)
+        self.assertEqual(self.metrics.latest(CLIENT_ID)["cpu_usage"], 40.0)
+
+    def test_readable_views_format_metrics_clients_and_commands(self):
+        self.handler.on_monitor(_event(self._monitor()))
+        metric = db.query_one(
+            """
+            SELECT `CPU sử dụng (%)` AS cpu_percent,
+                   `RAM đã dùng (GiB)` AS ram_used_gib,
+                   `Uptime` AS uptime,
+                   `Thu thập lúc (UTC+7)` AS collected_local
+            FROM v_client_metrics_readable
+            WHERE client_id = %s
+            """,
+            (CLIENT_ID,),
+        )
+        self.assertEqual(float(metric["cpu_percent"]), 12.5)
+        self.assertEqual(float(metric["ram_used_gib"]), 7.45)
+        self.assertEqual(metric["uptime"], "0 ngày 1 giờ 0 phút 0 giây")
+        self.assertEqual(metric["collected_local"], "18/11/2026 09:00:00")
+
+        client = db.query_one(
+            "SELECT `Tên máy` AS hostname, `Trạng thái` AS status "
+            "FROM v_clients_readable WHERE `Mã máy` = %s",
+            (CLIENT_ID,),
+        )
+        self.assertEqual((client["hostname"], client["status"]), ("PC-LAB-01", "Đang hoạt động"))
+
+        self.commands.create("TEST-readable-view", CLIENT_ID, "PING_TEST", {})
+        command = db.query_one(
+            "SELECT `Loại lệnh` AS command_type, `Trạng thái` AS status "
+            "FROM v_commands_readable WHERE `Mã lệnh` = %s",
+            ("TEST-readable-view",),
+        )
+        self.assertEqual((command["command_type"], command["status"]), ("PING_TEST", "Đang chờ"))
 
     def test_notifier_error_does_not_break_handler(self):
         def boom(kind, payload):

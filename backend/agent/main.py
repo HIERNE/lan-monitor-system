@@ -10,9 +10,11 @@ Phụ trách: TV2 - Trần Minh Khâm
 from __future__ import annotations
 
 import argparse
+import ctypes
 import logging
 import os
 import signal
+import ssl
 import sys
 import threading
 import time
@@ -27,9 +29,11 @@ except ImportError:
 
 from backend.agent.command_handler import CommandHandler
 from backend.agent.heartbeat import HeartbeatWorker
+from backend.agent.remote_access import AgentRemoteAccess
 from backend.agent.system_info import SystemInfoCollector, get_hostname
 from backend.agent.tcp_client import TcpClient
 from backend.agent.tray_app import TrayApp
+from backend.logging_config import configure_logging
 
 log = logging.getLogger("backend.agent")
 
@@ -46,6 +50,10 @@ class AgentApp:
         reconnect_interval: float = 5.0,
         agent_token: str = "",
         enable_tray: bool = True,
+        ssl_context: ssl.SSLContext | None = None,
+        remote_access_enabled: bool = False,
+        remote_access_consented: bool = False,
+        file_roots: list[str] | None = None,
     ) -> None:
         self.server_host = server_host
         self.server_port = server_port
@@ -59,7 +67,10 @@ class AgentApp:
         self._monitor_thread: Optional[threading.Thread] = None
 
         log.info("Khởi tạo SystemInfoCollector (TV1)...")
-        self.collector = SystemInfoCollector(server_host=self.server_host)
+        self.collector = SystemInfoCollector(
+            server_host=self.server_host,
+            agent_token=self.agent_token,
+        )
         self.client_id = self.collector.client_id
         self.hostname = get_hostname()
 
@@ -71,15 +82,8 @@ class AgentApp:
             port=self.server_port,
             timeout=5.0,
             reconnect_interval=self.reconnect_interval,
+            ssl_context=ssl_context,
         )
-
-        # Khởi tạo bộ xử lý lệnh
-        self.command_handler = CommandHandler(
-            client=self.tcp_client,
-            client_id=self.client_id,
-            collector=self.collector,
-        )
-        self.tcp_client.set_on_command_callback(self.command_handler.handle_command)
 
         # Khởi tạo bộ gửi Heartbeat
         self.heartbeat_worker = HeartbeatWorker(
@@ -100,18 +104,41 @@ class AgentApp:
             on_exit_fn=self.stop,
             collector=self.collector,
         )
-        self.tcp_client.set_on_status_callback(self.tray.update_status)
+        self.tcp_client.set_on_status_callback(self._on_tcp_status)
+        self.remote_access = AgentRemoteAccess(
+            self.tcp_client,
+            self.client_id,
+            self.agent_token,
+            enabled=remote_access_enabled,
+            consented=remote_access_consented,
+            file_roots=file_roots or [],
+            set_tray_session=self.tray.set_remote_session,
+        )
+        self.tray.set_remote_stop_callback(self.remote_access.stop_local)
+        self.command_handler = CommandHandler(
+            client=self.tcp_client,
+            client_id=self.client_id,
+            collector=self.collector,
+            agent_token=self.agent_token,
+            remote_access=self.remote_access,
+        )
+        self.tcp_client.set_on_command_callback(self.command_handler.handle_command)
+
+    def _on_tcp_status(self, connected: bool, message: str) -> None:
+        self.tray.update_status(connected, message)
+        if not connected:
+            self.remote_access.stop_local()
 
     def start(self) -> None:
         """Bắt đầu chạy Agent."""
         log.info("Bắt đầu khởi động các dịch vụ Agent...")
         self._stop_event.clear()
 
-        # Bắt đầu worker của TCP Client (lắng nghe và tự động reconnect)
-        self.tcp_client.start_background_workers()
-
         # Thử kết nối lần đầu
         self.tcp_client.connect()
+
+        # Bắt đầu worker nhận dữ liệu và tự động reconnect sau lần thử đầu tiên
+        self.tcp_client.start_background_workers()
 
         # Bắt đầu Heartbeat
         self.heartbeat_worker.start()
@@ -164,6 +191,8 @@ class AgentApp:
         # Dừng heartbeat
         self.heartbeat_worker.stop()
 
+        self.remote_access.stop_all()
+
         # Dừng TCP Client
         self.tcp_client.stop()
 
@@ -211,6 +240,23 @@ def main() -> None:
         help="Mã token xác thực nếu Server yêu cầu",
     )
     parser.add_argument(
+        "--server-ca-file",
+        default=os.getenv("SERVER_CA_FILE", ""),
+        help="CA/certificate dùng để xác thực TLS của Server",
+    )
+    parser.add_argument(
+        "--remote-access",
+        action="store_true",
+        default=os.getenv("AGENT_REMOTE_ACCESS_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"},
+        help="Cho phép Admin mở phiên màn hình/file sau khi chủ máy xác nhận",
+    )
+    parser.add_argument(
+        "--file-root",
+        action="append",
+        default=None,
+        help="Thư mục được phép duyệt/tải (có thể lặp lại; mặc định lấy AGENT_FILE_ROOTS)",
+    )
+    parser.add_argument(
         "--no-tray",
         action="store_true",
         help="Chạy ngầm không mở biểu tượng System Tray (Console Mode)",
@@ -223,10 +269,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    logging.basicConfig(
-        level=getattr(logging, args.log_level.upper(), logging.INFO),
-        format="%(asctime)s [%(levelname)s] (%(name)s) %(message)s",
-    )
+    ssl_context = None
+    if args.server_ca_file:
+        ssl_context = ssl.create_default_context(cafile=args.server_ca_file)
+    if args.remote_access and (ssl_context is None or not args.token):
+        parser.error("Remote access cần --server-ca-file và --token để mã hóa, xác thực kết nối")
+    file_roots = args.file_root
+    if file_roots is None:
+        configured_roots = os.getenv("AGENT_FILE_ROOTS", "")
+        file_roots = [value.strip() for value in configured_roots.split(os.pathsep) if value.strip()]
+    if args.remote_access:
+        remote_access_consented = _confirm_remote_access(file_roots)
+    else:
+        remote_access_consented = False
+
+    configure_logging("agent", args.log_level)
 
     agent = AgentApp(
         server_host=args.server_host,
@@ -236,6 +293,10 @@ def main() -> None:
         reconnect_interval=args.reconnect_interval,
         agent_token=args.token,
         enable_tray=not args.no_tray,
+        ssl_context=ssl_context,
+        remote_access_enabled=args.remote_access,
+        remote_access_consented=remote_access_consented,
+        file_roots=file_roots,
     )
 
     # Đăng ký signal handler để dừng an toàn trên Unix/Windows
@@ -251,6 +312,29 @@ def main() -> None:
         pass
 
     agent.start()
+
+
+def _confirm_remote_access(file_roots: list[str]) -> bool:
+    scope = "\n".join(file_roots) if file_roots else "(không cho phép duyệt/tải file)"
+    prompt = (
+        "Cho phép Admin đã xác thực mở phiên xem màn hình chỉ đọc trên máy này "
+        "mà không cần hỏi lại từng phiên?\n\n"
+        f"Thư mục file được phép:\n{scope}\n\n"
+        "Agent sẽ hiển thị trạng thái phiên đang hoạt động. Bạn có thể dừng phiên "
+        "từ biểu tượng khay hệ thống."
+    )
+    if sys.platform == "win32":
+        answer = ctypes.windll.user32.MessageBoxW(
+            0,
+            prompt,
+            "LAN Monitor - Xác nhận quản lý từ xa",
+            0x4 | 0x30,
+        )
+        return answer == 6
+    try:
+        return input(f"{prompt}\nNhập YES để đồng ý: ").strip() == "YES"
+    except EOFError:
+        return False
 
 
 if __name__ == "__main__":

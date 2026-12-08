@@ -40,6 +40,9 @@ class ServerEventHandler:
     def on_command_result(self, event: dict) -> None:
         return None
 
+    def on_remote_access(self, event: dict) -> None:
+        return None
+
 
 class LoggingEventHandler(ServerEventHandler):
     def on_client_connected(self, event: dict) -> None:

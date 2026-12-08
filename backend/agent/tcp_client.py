@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import socket
+import ssl
 import threading
 import time
 from typing import Callable, Optional
@@ -28,12 +29,14 @@ class TcpClient:
         timeout: float = 5.0,
         reconnect_interval: float = 5.0,
         max_message_bytes: int = 65536,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         self.host = host
         self.port = int(port)
         self.timeout = float(timeout)
         self.reconnect_interval = float(reconnect_interval)
         self.max_message_bytes = int(max_message_bytes)
+        self.ssl_context = ssl_context
 
         self._sock: Optional[socket.socket] = None
         self._connected = False
@@ -75,6 +78,8 @@ class TcpClient:
                 sock.settimeout(self.timeout)
                 log.info("Đang kết nối tới Server tại %s:%d...", self.host, self.port)
                 sock.connect((self.host, self.port))
+                if self.ssl_context is not None:
+                    sock = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
                 self._sock = sock
                 self._connected = True
                 log.info("Kết nối TCP tới Server thành công: %s:%d", self.host, self.port)

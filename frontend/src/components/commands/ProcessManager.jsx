@@ -4,8 +4,8 @@ import { executeProcessCommand, COMMAND_TYPES, STATUS_ONLINE } from '../../servi
 
 const TOKEN_KEY = 'lan-monitor.process-control-token';
 
-export default function ProcessManager({ client }) {
-  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) || '');
+export default function ProcessManager({ client, csrfToken }) {
+  const [token, setToken] = useState(() => window.sessionStorage.getItem(TOKEN_KEY) || '');
   const [processes, setProcesses] = useState([]);
   const [selectedPid, setSelectedPid] = useState('');
   const [busy, setBusy] = useState(false);
@@ -20,12 +20,13 @@ export default function ProcessManager({ client }) {
     setError('');
     setNotice('');
     try {
-      sessionStorage.setItem(TOKEN_KEY, token);
+      window.sessionStorage.setItem(TOKEN_KEY, token);
       const { result } = await executeProcessCommand(
         client.client_id,
         COMMAND_TYPES.LIST_PROCESSES,
         {},
-        token
+        token,
+        csrfToken
       );
       if (!Array.isArray(result.processes)) {
         throw new Error('Agent không trả về danh sách tiến trình');
@@ -55,7 +56,8 @@ export default function ProcessManager({ client }) {
         client.client_id,
         COMMAND_TYPES.TERMINATE_PROCESS,
         { pid: selected.pid, process_name: selected.name },
-        token
+        token,
+        csrfToken
       );
       setNotice(result.message || 'Đã kết thúc tiến trình');
       await loadAfterTermination();
@@ -72,7 +74,8 @@ export default function ProcessManager({ client }) {
         client.client_id,
         COMMAND_TYPES.LIST_PROCESSES,
         {},
-        token
+        token,
+        csrfToken
       );
       setProcesses(Array.isArray(result.processes) ? result.processes : []);
       setSelectedPid('');

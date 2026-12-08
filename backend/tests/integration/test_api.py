@@ -5,17 +5,21 @@ nên không đụng vào Server đang chạy của bạn. Cần MySQL; không c�
 """
 
 import json
+import http.cookiejar
 import os
 import socket
 import threading
 import time
 import unittest
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from backend.database import db_connection as db
 from backend.database.init_db import init_db
+from backend.auth import repository as auth_repository
+from backend.auth.security import hash_password
 from backend.tests.sample_data import sample_monitor_data
 
 CLIENT_ID = "TEST:AA:BB:CC:00:00:01"
@@ -52,6 +56,13 @@ class ApiTestCase(unittest.TestCase):
         cls.base = f"http://127.0.0.1:{port}"
         cls.ws_url = f"ws://127.0.0.1:{port}/ws"
         cls.tcp_port = app.state.runtime.server.bound_port
+        cls.auth_username = f"api_test_{uuid.uuid4().hex[:12]}"
+        cls.auth_password = "integration-test-password"
+        cls.auth_user_id = auth_repository.create_user(
+            cls.auth_username,
+            hash_password(cls.auth_password),
+            "admin",
+        )
 
     @classmethod
     def tearDownClass(cls):
@@ -59,6 +70,9 @@ class ApiTestCase(unittest.TestCase):
         if server is not None:
             server.should_exit = True
             cls.thread.join(timeout=10)
+        if getattr(cls, "auth_user_id", None) is not None:
+            with db.transaction() as cur:
+                cur.execute("DELETE FROM auth_users WHERE user_id = %s", (cls.auth_user_id,))
         if getattr(cls, "_old_tcp_port", None) is None:
             os.environ.pop("TCP_PORT", None)
         else:
@@ -70,8 +84,21 @@ class ApiTestCase(unittest.TestCase):
 
     def setUp(self):
         self._cleanup()
+        self.cookie_jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.cookie_jar)
+        )
+        self.csrf_token = None
+        status, result = self.http(
+            "POST",
+            "/api/auth/login",
+            {"username": self.auth_username, "password": self.auth_password},
+        )
+        self.assertEqual(status, 200)
+        self.csrf_token = result["csrf_token"]
 
     def tearDown(self):
+        self.http("POST", "/api/auth/logout")
         self._cleanup()
 
     def _cleanup(self):
@@ -82,8 +109,19 @@ class ApiTestCase(unittest.TestCase):
     # ---- tiện ích ----
     def http(self, method, path, body=None, headers=None):
         data = json.dumps(body).encode() if body is not None else None
+        request_headers = {"Content-Type": "application/json", **(headers or {})}
+        if method in {"POST", "PATCH"} and self.csrf_token and path != "/api/auth/login":
+            request_headers.setdefault("X-CSRF-Token", self.csrf_token)
         req = urllib.request.Request(self.base + path, data=data, method=method,
-                                     headers={"Content-Type": "application/json", **(headers or {})})
+                                     headers=request_headers)
+        try:
+            with self.opener.open(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read() or b"null")
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read() or b"null")
+
+    def http_anonymous(self, method, path):
+        req = urllib.request.Request(self.base + path, method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 return resp.status, json.loads(resp.read() or b"null")
@@ -109,6 +147,95 @@ class ApiTestCase(unittest.TestCase):
 
 
 class TestRest(ApiTestCase):
+    def test_clients_require_login(self):
+        self.assertEqual(self.http_anonymous("GET", "/api/clients")[0], 401)
+
+    def test_admin_can_create_and_change_user_role(self):
+        username = f"created_{uuid.uuid4().hex[:12]}"
+        status, created = self.http(
+            "POST",
+            "/api/auth/users",
+            {"username": username, "password": "created-test-password", "role": "viewer"},
+        )
+        self.assertEqual((status, created["role"]), (201, "viewer"))
+        try:
+            status, updated = self.http(
+                "PATCH",
+                f"/api/auth/users/{username}",
+                {"role": "operator"},
+            )
+            self.assertEqual((status, updated["role"]), (200, "operator"))
+        finally:
+            with db.transaction() as cur:
+                cur.execute("DELETE FROM auth_users WHERE username = %s", (username,))
+
+    def test_viewer_cannot_send_commands(self):
+        username = f"viewer_{uuid.uuid4().hex[:12]}"
+        user_id = auth_repository.create_user(username, hash_password("viewer-test-password"), "viewer")
+        try:
+            jar = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+            login_request = urllib.request.Request(
+                self.base + "/api/auth/login",
+                data=json.dumps({"username": username, "password": "viewer-test-password"}).encode(),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with opener.open(login_request, timeout=5) as response:
+                csrf_token = json.loads(response.read())["csrf_token"]
+            command_request = urllib.request.Request(
+                self.base + "/api/clients/not-present/commands",
+                data=json.dumps({"command_type": "PING_TEST"}).encode(),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrf_token,
+                },
+            )
+            try:
+                with opener.open(command_request, timeout=5):
+                    status = 200
+            except urllib.error.HTTPError as error:
+                status = error.code
+            self.assertEqual(status, 403)
+        finally:
+            with db.transaction() as cur:
+                cur.execute("DELETE FROM auth_users WHERE user_id = %s", (user_id,))
+
+    def test_viewer_cannot_manage_processes_even_with_process_token(self):
+        username = f"viewer_process_{uuid.uuid4().hex[:12]}"
+        user_id = auth_repository.create_user(username, hash_password("viewer-test-password"), "viewer")
+        try:
+            jar = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+            login_request = urllib.request.Request(
+                self.base + "/api/auth/login",
+                data=json.dumps({"username": username, "password": "viewer-test-password"}).encode(),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with opener.open(login_request, timeout=5) as response:
+                csrf_token = json.loads(response.read())["csrf_token"]
+            command_request = urllib.request.Request(
+                self.base + f"/api/clients/{urllib.parse.quote(CLIENT_ID, safe='')}/commands",
+                data=json.dumps({"command_type": "LIST_PROCESSES"}).encode(),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrf_token,
+                    "X-Process-Control-Token": "0123456789abcdef0123456789abcdef",
+                },
+            )
+            try:
+                with opener.open(command_request, timeout=5):
+                    status = 200
+            except urllib.error.HTTPError as error:
+                status = error.code
+            self.assertEqual(status, 403)
+        finally:
+            with db.transaction() as cur:
+                cur.execute("DELETE FROM auth_users WHERE user_id = %s", (user_id,))
+
     def test_health(self):
         status, body = self.http("GET", "/api/health")
         self.assertEqual(status, 200)
@@ -165,7 +292,7 @@ class TestRest(ApiTestCase):
         sock.close()
         cid = urllib.parse.quote(CLIENT_ID, safe="")
         self.wait_for(lambda: self.http("GET", f"/api/clients/{cid}")[1]["status"] == "Offline")
-        status, body = self.http("POST", f"/api/clients/{cid}/commands", {"command_type": "PING_TEST"})
+        status, _ = self.http("POST", f"/api/clients/{cid}/commands", {"command_type": "PING_TEST"})
         self.assertEqual(status, 409)
         _, history = self.http("GET", f"/api/commands?client_id={cid}")
         self.assertEqual(history[0]["status"], "FAILED")
@@ -250,7 +377,12 @@ class TestWebSocket(ApiTestCase):
             from websockets.sync.client import connect
         except ImportError:
             self.skipTest("chưa cài websockets (pip install \"uvicorn[standard]\")")
-        with connect(self.ws_url, open_timeout=5) as ws:
+        cookie = next(item.value for item in self.cookie_jar if item.name == "lan_monitor_session")
+        with connect(
+            self.ws_url,
+            open_timeout=5,
+            additional_headers={"Cookie": f"lan_monitor_session={cookie}"},
+        ) as ws:
             self.wait_for(lambda: self.http("GET", "/api/health")[1]["websocket_clients"] >= 1)
             sock = self.connect_agent()
             try:

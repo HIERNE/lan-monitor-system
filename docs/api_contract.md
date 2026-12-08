@@ -16,7 +16,7 @@ Lỗi trả dạng `{"detail": "..."}`. MySQL không khả dụng → HTTP 503.
 | GET | `/api/summary` | `{total, online, offline}` |
 | GET | `/api/clients?status=Online\|Offline` | Danh sách máy (bỏ `status` để lấy tất cả) |
 | GET | `/api/clients/{client_id}` | Chi tiết một máy; 404 nếu không có |
-| GET | `/api/clients/{client_id}/metrics?limit=100` | Lịch sử, **mới nhất trước**, `limit` 1–500 |
+| GET | `/api/clients/{client_id}/metrics?limit=100` | Mẫu metrics hiện tại (mảng tối đa 1 phần tử); `limit` 1–500 được giữ để tương thích |
 | POST | `/api/clients/{client_id}/commands` | Gửi lệnh; body `{"command_type":"PING_TEST","parameter":{}}` |
 | GET | `/api/commands?client_id=&limit=100` | Lịch sử lệnh, mới nhất trước |
 | GET | `/api/commands/{command_id}` | Một lệnh |
@@ -29,6 +29,8 @@ last_seen, updated_at`
 ### Metric
 `metric_id, client_id, cpu_usage, ram_used, ram_free, ram_usage, disk_used, disk_free,
 disk_usage, uptime_seconds, collected_at, received_at`
+
+`client_metrics` chỉ lưu một mẫu mới nhất cho mỗi `client_id`; mỗi gói `monitor` cập nhật mẫu đó, không tạo lịch sử. `limit` còn trên API để tương thích client cũ nhưng kết quả tối đa một phần tử.
 
 ### Command
 `command_id, client_id, command_type, parameter, status, result_message, exit_code,

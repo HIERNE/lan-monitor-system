@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import platform
+import subprocess
 from typing import Any, Dict, Optional
 
 from backend.agent.tcp_client import TcpClient
@@ -19,6 +22,8 @@ from backend.agent.process_control import (
 from backend.models import message as msg_proto
 
 log = logging.getLogger(__name__)
+POWER_ACTION_DELAY_SECONDS = 60
+RESTART_ACTION_DELAY_SECONDS = 20
 
 
 class CommandHandler:
@@ -29,10 +34,14 @@ class CommandHandler:
         client: TcpClient,
         client_id: str,
         collector: Optional[Any] = None,
+        agent_token: str = "",
+        remote_access: Optional[Any] = None,
     ) -> None:
         self.client = client
         self.client_id = client_id
         self.collector = collector
+        self.agent_token = agent_token
+        self.remote_access = remote_access
 
     def handle_command(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """MOD-1.6.1 & MOD-1.6.2: Phân tích thông điệp command và thực thi."""
@@ -45,10 +54,15 @@ class CommandHandler:
             log.warning("Bỏ qua lệnh thiếu command_id hoặc command_type: %s", msg)
             return None
 
-        log.info("Nhận được lệnh từ Server: command_id=%s, type=%s, param=%s", command_id, command_type, parameter)
+        if command_type == "REMOTE_ACCESS":
+            log.info("Nhận lệnh remote access: command_id=%s", command_id)
+        else:
+            log.info("Nhận được lệnh từ Server: command_id=%s, type=%s, param=%s", command_id, command_type, parameter)
 
         # MOD-1.6.3: Phân loại và thực thi
         status, result_message, exit_code = self.dispatch_command(command_type, parameter)
+        if command_type == "REMOTE_ACCESS":
+            return None
 
         # Tạo gói tin phản hồi command_result
         result_msg = msg_proto.build_command_result(
@@ -58,6 +72,8 @@ class CommandHandler:
             result_message=result_message,
             exit_code=exit_code,
         )
+        if self.agent_token:
+            result_msg["data"]["token"] = self.agent_token
 
         # Gửi kết quả về Server
         try:
@@ -73,11 +89,25 @@ class CommandHandler:
         """Điều phối thực thi theo loại lệnh."""
         if command_type == msg_proto.CMD_PING_TEST:
             return self._handle_ping_test(parameter)
+        elif command_type == "REMOTE_ACCESS" and self.remote_access is not None:
+            return self.remote_access.handle_command(parameter)
         elif command_type == msg_proto.CMD_GET_CONFIG:
             return self._handle_get_config(parameter)
         elif command_type == msg_proto.CMD_SHUTDOWN:
+            if not self._power_actions_enabled():
+                return (
+                    msg_proto.STATUS_FAILED,
+                    "Agent chưa được chủ máy cho phép điều khiển nguồn từ xa",
+                    1,
+                )
             return self._handle_shutdown(parameter)
         elif command_type == msg_proto.CMD_RESTART:
+            if not self._power_actions_enabled():
+                return (
+                    msg_proto.STATUS_FAILED,
+                    "Agent chưa được chủ máy cho phép điều khiển nguồn từ xa",
+                    1,
+                )
             return self._handle_restart(parameter)
         elif command_type == msg_proto.CMD_SCREEN:
             return self._handle_screen(parameter)
@@ -111,6 +141,9 @@ class CommandHandler:
             return msg_proto.STATUS_FAILED, str(exc), 1
         return msg_proto.STATUS_SUCCESS, message, 0
 
+    def _power_actions_enabled(self) -> bool:
+        return bool(self.remote_access is not None and self.remote_access.enabled)
+
     def _handle_ping_test(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
         """Lệnh PING_TEST: Kiểm tra độ trễ và sự sống của Agent."""
         echo = parameter.get("echo", "pong")
@@ -137,20 +170,56 @@ class CommandHandler:
         return (msg_proto.STATUS_SUCCESS, "Cấu hình sẵn sàng (chưa liên kết collector)", 0)
 
     def _handle_shutdown(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
-        """MOD-1.6.4: Lệnh Shutdown (mô phỏng an toàn trong bản demo/giữa kỳ)."""
-        log.warning("Nhận lệnh SHUTDOWN (Chế độ mô phỏng an toàn - không tắt máy thật).")
-        return (
-            msg_proto.STATUS_SUCCESS,
-            "Mô phỏng: Lệnh tắt máy đã được tiếp nhận an toàn (Demo mode - không tác động phần cứng)",
-            0,
-        )
+        return self._schedule_power_action(restart=False)
 
     def _handle_restart(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
-        """MOD-1.6.5: Lệnh Restart (mô phỏng an toàn trong bản demo/giữa kỳ)."""
-        log.warning("Nhận lệnh RESTART (Chế độ mô phỏng an toàn - không khởi động lại máy thật).")
+        return self._schedule_power_action(restart=True)
+
+    @staticmethod
+    def _schedule_power_action(*, restart: bool) -> tuple[str, str, int]:
+        action = "khởi động lại" if restart else "tắt máy"
+        delay_seconds = RESTART_ACTION_DELAY_SECONDS if restart else POWER_ACTION_DELAY_SECONDS
+        if platform.system() != "Windows":
+            return (
+                msg_proto.STATUS_FAILED,
+                f"Lệnh {action} từ xa hiện chỉ hỗ trợ Windows",
+                1,
+            )
+
+        system_root = os.environ.get("SystemRoot", r"C:\Windows")
+        shutdown_exe = os.path.join(system_root, "System32", "shutdown.exe")
+        action_flag = "/r" if restart else "/s"
+        cancel_message = (
+            f"LAN Monitor: {action} đã được Admin lên lịch sau "
+            f"{delay_seconds} giây. Hủy tại máy bằng lệnh shutdown /a."
+        )
+        try:
+            subprocess.run(
+                [
+                    shutdown_exe,
+                    action_flag,
+                    "/t",
+                    str(delay_seconds),
+                    "/c",
+                    cancel_message,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.warning("Không thể lên lịch %s từ xa: %s", action, exc)
+            return (
+                msg_proto.STATUS_FAILED,
+                f"Không thể lên lịch {action}; kiểm tra quyền của Agent",
+                1,
+            )
+
         return (
             msg_proto.STATUS_SUCCESS,
-            "Mô phỏng: Lệnh khởi động lại đã được tiếp nhận an toàn (Demo mode - không tác động phần cứng)",
+            f"Đã lên lịch {action} sau {delay_seconds} giây; "
+            "người tại máy có thể hủy bằng lệnh shutdown /a",
             0,
         )
 

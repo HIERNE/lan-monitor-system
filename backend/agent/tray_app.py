@@ -48,15 +48,38 @@ class TrayApp:
         self._icon: Optional[pystray.Icon] = None if HAS_GUI else None
         self._stop_event = threading.Event()
         self.status_text = "Khởi tạo..."
+        self.remote_session_active = False
+        self.remote_session_id = ""
+        self.on_remote_stop_fn: Callable[[], None] = lambda: None
 
-    def _create_icon_image(self, connected: bool) -> Any:
+    def set_remote_stop_callback(self, callback: Callable[[], None]) -> None:
+        self.on_remote_stop_fn = callback
+
+    def set_remote_session(self, active: bool, session_id: str) -> None:
+        self.remote_session_active = active
+        self.remote_session_id = session_id
+        if HAS_GUI and self._icon is not None:
+            try:
+                connected = self.is_connected_fn()
+                self._icon.icon = self._create_icon_image(connected, active)
+                state = "ĐANG ĐƯỢC ADMIN GIÁM SÁT" if active else ("Online" if connected else "Offline")
+                suffix = f" · phiên {session_id[:8]}" if active else ""
+                self._icon.title = f"LAN Monitor Agent [{state}]{suffix}"
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Không thể cập nhật chỉ báo remote access trên khay hệ thống: %s", exc)
+        if active:
+            log.warning("REMOTE SESSION ACTIVE · session_id=%s", session_id)
+        else:
+            log.info("REMOTE SESSION CLOSED")
+
+    def _create_icon_image(self, connected: bool, remote_active: bool = False) -> Any:
         """Tạo icon 64x64 hình tròn: Xanh lá khi Online, Đỏ khi Offline."""
         if not HAS_GUI:
             return None
         width, height = 64, 64
         image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(image)
-        color = (40, 167, 69) if connected else (220, 53, 69)
+        color = (234, 145, 22) if remote_active else ((40, 167, 69) if connected else (220, 53, 69))
         draw.ellipse((4, 4, width - 4, height - 4), fill=color, outline=(255, 255, 255), width=3)
         return image
 
@@ -65,9 +88,14 @@ class TrayApp:
         self.status_text = message
         if HAS_GUI and self._icon is not None:
             try:
-                self._icon.icon = self._create_icon_image(connected)
+                self._icon.icon = self._create_icon_image(connected, self.remote_session_active)
                 status_label = "Online" if connected else "Offline"
                 self._icon.title = f"LAN Monitor Agent [{status_label}]\n{message}"
+                if self.remote_session_active:
+                    self._icon.title = (
+                        "LAN Monitor Agent [ĐANG ĐƯỢC ADMIN GIÁM SÁT]\n"
+                        f"{self.remote_session_id[:8]}"
+                    )
             except Exception as exc:  # noqa: BLE001
                 log.debug("Lỗi cập nhật icon tray: %s", exc)
 
@@ -120,6 +148,16 @@ class TrayApp:
                 lambda text: f"Trạng thái: {'Đã kết nối' if self.is_connected_fn() else 'Mất kết nối'}",
                 None,
                 enabled=False,
+            ),
+            pystray.MenuItem(
+                lambda text: "Đang được Admin giám sát" if self.remote_session_active else "Không có phiên giám sát",
+                None,
+                enabled=False,
+            ),
+            pystray.MenuItem(
+                "Dừng phiên giám sát",
+                lambda: self.on_remote_stop_fn(),
+                enabled=lambda item: self.remote_session_active,
             ),
             pystray.MenuItem("Xem thông tin Agent (MOD-1.2.3)", lambda: self._show_info_dialog()),
             pystray.MenuItem("Thử kết nối lại ngay (MOD-1.2.2)", lambda: self.on_reconnect_fn()),

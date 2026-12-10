@@ -3,7 +3,6 @@ import { Icon } from '../components/Icons';
 import { DEFAULT_SETTINGS, useApp } from '../context/AppContext';
 import ProcessManager from '../components/commands/ProcessManager';
 import {
-  API_BASE_URL,
   COMMAND_TYPES,
   createUser,
   getApiBaseUrl,
@@ -96,28 +95,30 @@ export default function Settings() {
     }
   };
 
-  const saveServerUrl = (event) => {
+  const saveServerUrl = async (event) => {
     event.preventDefault();
     setServerError('');
     setServerSaved(false);
     try {
-      const url = new URL(serverUrl.trim());
-      if (!['http:', 'https:'].includes(url.protocol) || url.pathname !== '/' || url.search || url.hash) {
-        throw new Error('Nhập địa chỉ gốc HTTP(S), ví dụ http://192.168.1.10:8000');
+      const raw = serverUrl.trim();
+      const parts = raw.split(':');
+      const host = parts[0]?.trim();
+      const port = Number(parts[1] || 9001);
+      if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('Nhập đúng dạng host:port, ví dụ 127.0.0.1:9001');
       }
-      saveApiBaseUrl(url.origin);
-      setServerUrl(url.origin);
+      await saveApiBaseUrl(`${host}:${port}`);
+      setServerUrl(`${host}:${port}`);
       setServerSaved(true);
-      window.setTimeout(() => window.location.reload(), 500);
     } catch (error) {
-      setServerError(error.message || 'Địa chỉ máy chủ không hợp lệ');
+      setServerError(error.message || 'Địa chỉ máy chủ TCP không hợp lệ');
     }
   };
 
-  const resetServerUrl = () => {
-    saveApiBaseUrl(API_BASE_URL);
-    setServerUrl(API_BASE_URL || window.location.origin);
-    window.location.reload();
+  const resetServerUrl = async () => {
+    await saveApiBaseUrl('127.0.0.1:9001');
+    setServerUrl('127.0.0.1:9001');
+    setServerSaved(true);
   };
 
   return (
@@ -143,21 +144,21 @@ export default function Settings() {
       <section className="panel settings-server-panel">
         <div className="panel-heading">
           <div>
-            <h2>Địa chỉ LAN Monitor API</h2>
-            <p>WebSocket sẽ tự dùng cùng máy chủ với đường dẫn /ws.</p>
+            <h2>Địa chỉ máy chủ TCP</h2>
+            <p>Ứng dụng Desktop kết nối thẳng qua TCP Socket, không dùng HTTP/WebSocket.</p>
           </div>
           <Icon name="server" size={20} />
         </div>
         <form onSubmit={saveServerUrl} className="settings-server-form">
           <label>
-            <span>URL gốc của API</span>
+            <span>Địa chỉ TCP (host:port)</span>
             <input
               className="param-input"
-              type="url"
+              type="text"
               required
               value={serverUrl}
               onChange={(event) => setServerUrl(event.target.value)}
-              placeholder="http://192.168.1.10:8000"
+              placeholder="127.0.0.1:9001"
             />
           </label>
           <div className="settings-server-actions">
@@ -165,12 +166,12 @@ export default function Settings() {
               <Icon name="check" size={14} /> Lưu và kết nối lại
             </button>
             <button type="button" className="secondary-button" onClick={resetServerUrl}>
-              Dùng mặc định ({API_BASE_URL || window.location.origin})
+              Dùng mặc định (127.0.0.1:9001)
             </button>
           </div>
         </form>
         {serverError && <p className="process-error" role="alert">{serverError}</p>}
-        {serverSaved && <p className="process-notice" role="status">Đã lưu địa chỉ máy chủ; đang tải lại ứng dụng.</p>}
+        {serverSaved && <p className="process-notice" role="status">Đã lưu địa chỉ máy chủ TCP và kết nối lại.</p>}
         <p className="process-notice">Địa chỉ hiện tại: <strong>{getApiBaseUrl()}</strong></p>
       </section>
 

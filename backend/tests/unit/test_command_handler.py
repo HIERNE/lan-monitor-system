@@ -3,11 +3,13 @@ Kiểm tra xử lý các loại lệnh PING_TEST, GET_CONFIG, SHUTDOWN, RESTART,
 """
 
 import json
+import subprocess
 import unittest
 from unittest.mock import MagicMock, patch
 
 from backend.agent.command_handler import CommandHandler
 from backend.models import message as msg_proto
+from backend.server.command_manager import validate_command_parameter
 
 
 class DummyCollector:
@@ -141,6 +143,27 @@ class CommandHandlerTests(unittest.TestCase):
             )
         self.assertEqual(result, (msg_proto.STATUS_FAILED, "Không thể kết thúc chính Agent", 1))
 
+    def test_terminate_process_group_dispatches_selected_pids(self):
+        with patch(
+            "backend.agent.command_handler.terminate_user_process_group",
+            return_value="Đã yêu cầu kết thúc 2 tiến trình Zalo.exe",
+        ) as terminate:
+            result = self.handler.dispatch_command(
+                "TERMINATE_PROCESS_GROUP",
+                {"pids": [42, 43], "process_name": "Zalo.exe"},
+            )
+        self.assertEqual(
+            result,
+            (msg_proto.STATUS_SUCCESS, "Đã yêu cầu kết thúc 2 tiến trình Zalo.exe", 0),
+        )
+        terminate.assert_called_once_with([42, 43], "Zalo.exe")
+
+    def test_process_group_command_validates_pid_list(self):
+        valid = {"pids": [42, 43], "process_name": "Zalo.exe"}
+        self.assertIsNone(validate_command_parameter("TERMINATE_PROCESS_GROUP", valid))
+        invalid = {"pids": [42, 42], "process_name": "Zalo.exe"}
+        self.assertIn("PID hợp lệ", validate_command_parameter("TERMINATE_PROCESS_GROUP", invalid))
+
     def test_power_commands_schedule_with_delay_and_local_cancel_message(self):
         handler = CommandHandler(
             client=self.mock_client,
@@ -152,7 +175,7 @@ class CommandHandlerTests(unittest.TestCase):
             for cmd_type, flag in [("SHUTDOWN", "/s"), ("RESTART", "/r")]:
                 status, result_message, exit_code = handler.dispatch_command(cmd_type, {})
                 self.assertEqual((status, exit_code), (msg_proto.STATUS_SUCCESS, 0))
-                expected_delay = "20" if cmd_type == "RESTART" else "60"
+                expected_delay = "20"
                 self.assertIn(f"{expected_delay} giây", result_message)
                 self.assertIn("shutdown /a", result_message)
                 args = run.call_args.args[0]
@@ -171,6 +194,36 @@ class CommandHandlerTests(unittest.TestCase):
             status, _, exit_code = handler.dispatch_command("SHUTDOWN", {})
         self.assertEqual((status, exit_code), (msg_proto.STATUS_FAILED, 1))
         run.assert_not_called()
+
+    def test_power_commands_use_macos_system_events(self):
+        handler = CommandHandler(
+            client=self.mock_client,
+            client_id=self.client_id,
+            remote_access=MagicMock(enabled=True),
+        )
+        with patch("backend.agent.command_handler.platform.system", return_value="Darwin"), \
+             patch("backend.agent.command_handler.subprocess.run") as run:
+            for cmd_type, verb in [("SHUTDOWN", "shut down"), ("RESTART", "restart")]:
+                status, result_message, exit_code = handler.dispatch_command(cmd_type, {})
+                self.assertEqual((status, exit_code), (msg_proto.STATUS_SUCCESS, 0))
+                self.assertIn("macOS", result_message)
+                args = run.call_args.args[0]
+                self.assertEqual(args[:2], ["/usr/bin/osascript", "-e"])
+                self.assertIn(verb, args[2])
+                run.reset_mock()
+
+    def test_macos_power_permission_failure_is_reported(self):
+        handler = CommandHandler(
+            client=self.mock_client,
+            client_id=self.client_id,
+            remote_access=MagicMock(enabled=True),
+        )
+        failure = subprocess.CalledProcessError(1, ["osascript"], stderr="Not authorized")
+        with patch("backend.agent.command_handler.platform.system", return_value="Darwin"), \
+             patch("backend.agent.command_handler.subprocess.run", side_effect=failure):
+            status, result_message, exit_code = handler.dispatch_command("SHUTDOWN", {})
+        self.assertEqual((status, exit_code), (msg_proto.STATUS_FAILED, 1))
+        self.assertIn("Automation", result_message)
 
     def test_power_commands_require_agent_opt_in(self):
         with patch("backend.agent.command_handler.subprocess.run") as run:

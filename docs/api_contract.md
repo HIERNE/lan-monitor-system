@@ -42,10 +42,11 @@ Mã trả về của POST: **202** đã gửi (status `PENDING`); **404** máy k
 **422** `command_type`/parameter không hợp lệ.
 Muốn biết kết quả: nghe WebSocket `command_result` hoặc gọi lại `GET /api/commands/{id}`.
 
-Allowlist gồm `PING_TEST`, `LIST_PROCESSES`, `TERMINATE_PROCESS`. Hai lệnh quản lý tiến trình yêu cầu header `X-Process-Control-Token`, khớp với biến môi trường `PROCESS_CONTROL_TOKEN` (tối thiểu 32 ký tự). Token chưa cấu hình → **503**; token sai → **403**.
+Allowlist gồm `PING_TEST`, `LIST_PROCESSES`, `TERMINATE_PROCESS`, `TERMINATE_PROCESS_GROUP`. Các lệnh quản lý tiến trình yêu cầu phiên đăng nhập Admin và CSRF hợp lệ. `PROCESS_CONTROL_TOKEN` phải được cấu hình trên Server với tối thiểu 32 ký tự để bật tính năng; token không gửi từ giao diện hay qua TCP. Token chưa cấu hình → **503**.
 
-- `LIST_PROCESSES`: parameter `{}`; Agent chỉ trả tiến trình của cùng user, tối đa 200 mục.
-- `TERMINATE_PROCESS`: parameter `{"pid":1234,"process_name":"notepad.exe"}`. Agent đối chiếu cả PID và tên để chặn PID tái sử dụng, từ chối tiến trình hệ thống/Agent và tiến trình của user khác. Kết quả được lưu trong `result_message`.
+- `LIST_PROCESSES`: parameter `{}`; Agent chỉ trả ứng dụng giao diện đang hoạt động của cùng user, tối đa 200 PID. Windows dùng cửa sổ Taskbar; macOS dùng Cocoa/NSWorkspace, không cần quyền Automation.
+- `TERMINATE_PROCESS`: parameter `{"pid":1234,"process_name":"notepad.exe"}`. Agent đối chiếu cả PID và tên để chặn PID tái sử dụng, kiểm tra cửa sổ vẫn đang mở, từ chối tiến trình hệ thống/Agent và tiến trình của user khác. Kết quả được lưu trong `result_message`.
+- `TERMINATE_PROCESS_GROUP`: parameter `{"pids":[1234,1235],"process_name":"Zalo.exe"}`; kết thúc các PID cùng tên đã chọn sau khi Agent xác minh tất cả thuộc cùng user và vẫn là ứng dụng giao diện. Giới hạn tối đa 64 PID mỗi lệnh.
 
 Các lệnh taskkill không thực thi shell, nhưng vẫn có thể làm mất dữ liệu chưa lưu. Backend API cần đặt trong LAN tin cậy; dùng HTTPS/TLS nếu đi qua mạng không tin cậy.
 

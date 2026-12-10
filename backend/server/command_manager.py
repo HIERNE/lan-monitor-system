@@ -12,7 +12,11 @@ from datetime import datetime, timezone
 from backend.server.connection_manager import ClientUnavailable, ConnectionManager
 
 
-PROCESS_CONTROL_COMMAND_TYPES = frozenset({"LIST_PROCESSES", "TERMINATE_PROCESS"})
+PROCESS_CONTROL_COMMAND_TYPES = frozenset({
+    "LIST_PROCESSES",
+    "TERMINATE_PROCESS",
+    "TERMINATE_PROCESS_GROUP",
+})
 ALLOWED_COMMAND_TYPES = frozenset({"PING_TEST", "SHUTDOWN", "RESTART"}) | PROCESS_CONTROL_COMMAND_TYPES
 
 
@@ -66,6 +70,27 @@ class CommandManager:
 def validate_command_parameter(command_type: str, parameter: dict) -> str | None:
     if command_type == "LIST_PROCESSES":
         return "LIST_PROCESSES không nhận parameter" if parameter else None
+    if command_type == "TERMINATE_PROCESS_GROUP":
+        if set(parameter) != {"pids", "process_name"}:
+            return "TERMINATE_PROCESS_GROUP cần đúng pids và process_name"
+        pids = parameter["pids"]
+        if (
+            not isinstance(pids, list)
+            or not pids
+            or len(pids) > 64
+            or any(isinstance(pid, bool) or not isinstance(pid, int) or pid < 5 for pid in pids)
+            or len(set(pids)) != len(pids)
+        ):
+            return "pids phải là danh sách PID hợp lệ, duy nhất, tối đa 64 mục"
+        name = parameter["process_name"]
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name) > 260
+            or any(ord(char) < 32 for char in name)
+        ):
+            return "process_name không hợp lệ"
+        return None
     if command_type != "TERMINATE_PROCESS":
         return None
     if set(parameter) != {"pid", "process_name"}:

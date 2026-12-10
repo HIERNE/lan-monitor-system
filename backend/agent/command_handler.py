@@ -18,11 +18,12 @@ from backend.agent.process_control import (
     ProcessControlError,
     list_user_processes,
     terminate_user_process,
+    terminate_user_process_group,
 )
 from backend.models import message as msg_proto
 
 log = logging.getLogger(__name__)
-POWER_ACTION_DELAY_SECONDS = 60
+SHUTDOWN_ACTION_DELAY_SECONDS = 20
 RESTART_ACTION_DELAY_SECONDS = 20
 
 
@@ -115,6 +116,8 @@ class CommandHandler:
             return self._handle_list_processes(parameter)
         elif command_type == msg_proto.CMD_TERMINATE_PROCESS:
             return self._handle_terminate_process(parameter)
+        elif command_type == msg_proto.CMD_TERMINATE_PROCESS_GROUP:
+            return self._handle_terminate_process_group(parameter)
         else:
             log.warning("Loại lệnh không hỗ trợ hoặc ngoài allowlist: %s", command_type)
             return (
@@ -137,6 +140,16 @@ class CommandHandler:
     def _handle_terminate_process(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
         try:
             message = terminate_user_process(parameter.get("pid"), parameter.get("process_name"))
+        except ProcessControlError as exc:
+            return msg_proto.STATUS_FAILED, str(exc), 1
+        return msg_proto.STATUS_SUCCESS, message, 0
+
+    def _handle_terminate_process_group(self, parameter: Dict[str, Any]) -> tuple[str, str, int]:
+        try:
+            message = terminate_user_process_group(
+                parameter.get("pids"),
+                parameter.get("process_name"),
+            )
         except ProcessControlError as exc:
             return msg_proto.STATUS_FAILED, str(exc), 1
         return msg_proto.STATUS_SUCCESS, message, 0
@@ -178,11 +191,36 @@ class CommandHandler:
     @staticmethod
     def _schedule_power_action(*, restart: bool) -> tuple[str, str, int]:
         action = "khởi động lại" if restart else "tắt máy"
-        delay_seconds = RESTART_ACTION_DELAY_SECONDS if restart else POWER_ACTION_DELAY_SECONDS
-        if platform.system() != "Windows":
+        delay_seconds = RESTART_ACTION_DELAY_SECONDS if restart else SHUTDOWN_ACTION_DELAY_SECONDS
+        system = platform.system()
+        if system == "Darwin":
+            verb = "restart" if restart else "shut down"
+            try:
+                subprocess.run(
+                    ["/usr/bin/osascript", "-e", f'tell application "System Events" to {verb}'],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                log.warning("macOS từ chối lệnh %s từ xa: %s", action, exc)
+                return (
+                    msg_proto.STATUS_FAILED,
+                    "macOS từ chối lệnh nguồn; chủ máy cần cấp quyền Automation cho Agent "
+                    "điều khiển System Events tại Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Tự động hóa",
+                    1,
+                )
+            return (
+                msg_proto.STATUS_SUCCESS,
+                f"Đã gửi yêu cầu {action} tới macOS; thao tác có thể cần quyền xác nhận tại máy",
+                0,
+            )
+
+        if system != "Windows":
             return (
                 msg_proto.STATUS_FAILED,
-                f"Lệnh {action} từ xa hiện chỉ hỗ trợ Windows",
+                f"Lệnh {action} từ xa hiện chỉ hỗ trợ Windows và macOS",
                 1,
             )
 

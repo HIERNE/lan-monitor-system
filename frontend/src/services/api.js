@@ -1,27 +1,50 @@
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+const TCP_SERVER_STORAGE_KEY = "lan-monitor.tcp-server";
 
-const API_BASE_URL_STORAGE_KEY = "lan-monitor.api-base-url";
+export function getTcpServerConfig() {
+  try {
+    const raw = window.localStorage.getItem(TCP_SERVER_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const host = String(parsed?.host || "").trim();
+      const port = Number(parsed?.port);
+      if (host && Number.isInteger(port) && port >= 1 && port <= 65535) {
+        return { host, port };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { host: "127.0.0.1", port: 9001 };
+}
+
+export function saveTcpServerConfig(host, port) {
+  const clean = { host: String(host || "").trim(), port: Number(port) };
+  if (
+    !clean.host ||
+    /\s/.test(clean.host) ||
+    clean.host.length > 253 ||
+    !Number.isInteger(clean.port) ||
+    clean.port < 1 ||
+    clean.port > 65535
+  ) {
+    throw new Error("Địa chỉ Server không hợp lệ; cổng phải từ 1 đến 65535");
+  }
+  window.localStorage.setItem(TCP_SERVER_STORAGE_KEY, JSON.stringify(clean));
+  if (window.netwatch?.setServer) {
+    return window.netwatch.setServer(clean.host, clean.port);
+  }
+  return Promise.resolve(clean);
+}
 
 export function getApiBaseUrl() {
-  const saved = window.localStorage.getItem(API_BASE_URL_STORAGE_KEY);
-  return (saved || API_BASE_URL || window.location.origin).replace(/\/$/, "");
+  const cfg = getTcpServerConfig();
+  return `${cfg.host}:${cfg.port}`;
 }
 
-export function saveApiBaseUrl(url) {
-  if (url) window.localStorage.setItem(API_BASE_URL_STORAGE_KEY, url.replace(/\/$/, ""));
-  else window.localStorage.removeItem(API_BASE_URL_STORAGE_KEY);
+export function saveApiBaseUrl(value) {
+  const [host, portStr] = String(value || "127.0.0.1:9001").split(":");
+  return saveTcpServerConfig(host, Number(portStr) || 9001);
 }
-
-const defaultWsUrl = () => {
-  const url = new URL(getApiBaseUrl());
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.pathname = "/ws";
-  url.search = "";
-  url.hash = "";
-  return url.toString();
-};
-
-export const WS_URL = import.meta.env.VITE_WS_URL || defaultWsUrl();
 
 export const STATUS_ONLINE = "online";
 export const STATUS_OFFLINE = "offline";
@@ -34,6 +57,7 @@ export const COMMAND_TYPES = {
   SHUTDOWN: "SHUTDOWN",
   LIST_PROCESSES: "LIST_PROCESSES",
   TERMINATE_PROCESS: "TERMINATE_PROCESS",
+  TERMINATE_PROCESS_GROUP: "TERMINATE_PROCESS_GROUP",
 };
 
 export const MIDTERM_ALLOWED_COMMANDS = [COMMAND_TYPES.PING_TEST];
@@ -186,190 +210,110 @@ export function normalizeCommand(raw) {
   };
 }
 
-async function fetchJson(path, options = {}) {
-  let response;
-  try {
-    response = await fetch(`${getApiBaseUrl()}${path}`, {
-      ...options,
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
-    });
-  } catch (error) {
-    throw new Error(`Không kết nối được API: ${error.message}`);
+async function rpcCall(action, params = {}) {
+  const bridge = window.netwatch;
+  if (!bridge?.rpc) {
+    throw new Error("Ứng dụng chỉ hỗ trợ chạy qua Electron Desktop (TCP IPC)");
   }
-
-  let body;
-  try {
-    body = await response.json();
-  } catch {
-    if (response.ok) throw new Error("API trả về nội dung không phải JSON hợp lệ");
-    body = null;
-  }
-  if (!response.ok) {
-    const error = new Error(body?.detail || `API trả về lỗi HTTP ${response.status}`);
-    error.status = response.status;
-    if (
-      response.status === 401 &&
-      path !== "/api/auth/login" &&
-      path !== "/api/auth/me"
-    ) {
+  const res = await bridge.rpc(action, params);
+  if (res && typeof res === "object" && "__rpcOk" in res) {
+    if (res.__rpcOk) return res.data;
+    const error = new Error(res.error || "Lỗi kết nối TCP RPC");
+    error.status = res.status || 500;
+    if (error.status === 401 && action !== "auth.login" && action !== "auth.me") {
       window.dispatchEvent(new Event("auth:expired"));
     }
     throw error;
   }
-  return body;
+  return res;
 }
 
 export async function login(username, password) {
-  return fetchJson("/api/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ username, password }),
-  });
+  return rpcCall("auth.login", { username, password });
 }
 
 export async function getCurrentUser() {
-  return fetchJson("/api/auth/me");
+  return rpcCall("auth.me");
 }
 
-export async function logout(csrfToken) {
-  return fetchJson("/api/auth/logout", {
-    method: "POST",
-    headers: { "X-CSRF-Token": csrfToken },
-  });
+export async function logout() {
+  return rpcCall("auth.logout");
 }
 
 export async function getUsers() {
-  return fetchJson("/api/auth/users");
+  return rpcCall("users.list");
 }
 
-export async function createUser({ username, password, role, csrfToken }) {
-  return fetchJson("/api/auth/users", {
-    method: "POST",
-    body: JSON.stringify({ username, password, role }),
-    headers: { "X-CSRF-Token": csrfToken },
-  });
+export async function createUser({ username, password, role }) {
+  return rpcCall("users.create", { username, password, role });
 }
 
-export async function updateUser(username, changes, csrfToken) {
-  return fetchJson(`/api/auth/users/${encodeURIComponent(username)}`, {
-    method: "PATCH",
-    body: JSON.stringify(changes),
-    headers: { "X-CSRF-Token": csrfToken },
-  });
+export async function updateUser(username, changes) {
+  return rpcCall("users.update", { username, ...changes });
 }
 
-export async function startRemoteSession(client_id, csrfToken) {
-  return fetchJson("/api/remote/sessions", {
-    method: "POST",
-    body: JSON.stringify({ client_id }),
-    headers: { "X-CSRF-Token": csrfToken },
-  });
+export async function startRemoteSession(client_id) {
+  return rpcCall("remote.start", { client_id });
 }
 
-export async function stopRemoteSession(sessionId, csrfToken) {
-  return fetchJson(`/api/remote/sessions/${encodeURIComponent(sessionId)}/stop`, {
-    method: "POST",
-    headers: { "X-CSRF-Token": csrfToken },
-  });
+export async function stopRemoteSession(sessionId) {
+  return rpcCall("remote.stop", { session_id: sessionId });
 }
 
-export async function scheduleRemotePowerAction(sessionId, action, csrfToken) {
-  const result = await fetchJson(
-    `/api/remote/sessions/${encodeURIComponent(sessionId)}/power-action`,
-    {
-      method: "POST",
-      body: JSON.stringify({ action }),
-      headers: { "X-CSRF-Token": csrfToken },
-    },
-  );
+export async function scheduleRemotePowerAction(sessionId, action) {
+  const result = await rpcCall("remote.power", { session_id: sessionId, action });
   if (!result || typeof result !== "object" || Array.isArray(result)) {
-    throw new Error("API lên lịch lệnh nguồn trả về dữ liệu không đúng định dạng");
+    throw new Error("Server trả về dữ liệu lệnh nguồn không đúng định dạng");
   }
   return { live: true, command: normalizeCommand(result) };
 }
 
-export async function scheduleClientPowerAction(clientId, action, csrfToken) {
-  const result = await fetchJson(
-    `/api/remote/clients/${encodeURIComponent(clientId)}/power-action`,
-    {
-      method: "POST",
-      body: JSON.stringify({ action }),
-      headers: { "X-CSRF-Token": csrfToken },
-    },
-  );
+export async function scheduleClientPowerAction(clientId, action) {
+  const result = await rpcCall("remote.client_power", { client_id: clientId, action });
   if (!result || typeof result !== "object" || Array.isArray(result)) {
-    throw new Error("API lên lịch lệnh nguồn trả về dữ liệu không đúng định dạng");
+    throw new Error("Server trả về dữ liệu lệnh nguồn không đúng định dạng");
   }
   return { live: true, command: normalizeCommand(result) };
 }
 
 export async function getRemoteAudit(limit = 20) {
-  return fetchJson(`/api/remote/audit?limit=${encodeURIComponent(limit)}`);
+  return rpcCall("remote.audit", { limit });
 }
 
 export async function getRemoteFiles(sessionId, rootIndex = null, path = "") {
-  const query = new URLSearchParams();
-  if (rootIndex !== null) query.set("root_index", String(rootIndex));
-  if (path) query.set("path", path);
-  return fetchJson(`/api/remote/sessions/${encodeURIComponent(sessionId)}/files?${query}`);
+  return rpcCall("remote.files", { session_id: sessionId, root_index: rootIndex, path });
 }
 
-export async function previewRemoteFile(sessionId, root_index, path, csrfToken) {
-  return fetchJson(`/api/remote/sessions/${encodeURIComponent(sessionId)}/preview`, {
-    method: "POST",
-    body: JSON.stringify({ root_index, path }),
-    headers: { "X-CSRF-Token": csrfToken },
-  });
+export async function previewRemoteFile(sessionId, root_index, path) {
+  return rpcCall("remote.preview", { session_id: sessionId, root_index, path });
 }
 
-export async function downloadRemoteFile(sessionId, root_index, path, csrfToken) {
-  let response;
-  try {
-    response = await fetch(`${getApiBaseUrl()}/api/remote/sessions/${encodeURIComponent(sessionId)}/download`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": csrfToken,
-      },
-      body: JSON.stringify({ root_index, path }),
-    });
-  } catch (error) {
-    throw new Error(`Không kết nối được API: ${error.message}`);
+export async function downloadRemoteFile(sessionId, root_index, path) {
+  const result = await rpcCall("remote.download", { session_id: sessionId, root_index, path });
+  const binary = window.atob(result.content_b64 || "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
   }
-  if (!response.ok) {
-    let detail = `API trả về lỗi HTTP ${response.status}`;
-    try {
-      detail = (await response.json()).detail || detail;
-    } catch {
-      // Keep the HTTP status when the server does not return JSON.
-    }
-    if (response.status === 401) window.dispatchEvent(new Event("auth:expired"));
-    throw new Error(detail);
-  }
-  return response.blob();
+  return new Blob([bytes], { type: "application/octet-stream" });
 }
 
 export async function getHealth() {
-  return fetchJson("/api/health");
+  return rpcCall("health.get");
 }
 
 export async function getClientMetrics(clientId, limit = 1) {
-  const path = `/api/clients/${encodeURIComponent(clientId)}/metrics?limit=${encodeURIComponent(limit)}`;
-  const result = await fetchJson(path);
+  const result = await rpcCall("clients.metrics", { client_id: clientId, limit });
   if (!Array.isArray(result)) {
-    throw new Error("API metrics trả về dữ liệu không đúng định dạng");
+    throw new Error("Server metrics trả về dữ liệu không đúng định dạng");
   }
   return { live: true, data: result };
 }
 
 export async function getClients() {
-  const result = await fetchJson("/api/clients");
+  const result = await rpcCall("clients.list");
   if (!Array.isArray(result)) {
-    throw new Error("API /api/clients trả về dữ liệu không đúng định dạng");
+    throw new Error("Server clients.list trả về dữ liệu không đúng định dạng");
   }
   const clients = await Promise.all(
     result.map(async (client) => {
@@ -381,43 +325,32 @@ export async function getClients() {
 }
 
 export async function getCommands(clientId = null) {
-  const query = new URLSearchParams({ limit: "100" });
-  if (clientId) query.set("client_id", clientId);
-  const result = await fetchJson(`/api/commands?${query}`);
+  const result = await rpcCall("commands.list", { client_id: clientId, limit: 100 });
   if (!Array.isArray(result)) {
-    throw new Error("API /api/commands trả về dữ liệu không đúng định dạng");
+    throw new Error("Server commands.list trả về dữ liệu không đúng định dạng");
   }
   return { live: true, data: result.map(normalizeCommand) };
 }
 
-export async function sendCommand({ client_id, command_type, parameter = {}, csrfToken }) {
-  const path = `/api/clients/${encodeURIComponent(client_id)}/commands`;
-  const result = await fetchJson(path, {
-    method: "POST",
-    body: JSON.stringify({ command_type, parameter }),
-    headers: { "X-CSRF-Token": csrfToken },
-  });
+export async function sendCommand({ client_id, command_type, parameter = {} }) {
+  const result = await rpcCall("commands.send", { client_id, command_type, parameter });
   if (!result || typeof result !== "object" || Array.isArray(result)) {
-    throw new Error("API gửi lệnh trả về dữ liệu không đúng định dạng");
+    throw new Error("Server gửi lệnh trả về dữ liệu không đúng định dạng");
   }
   return { live: true, command: normalizeCommand(result) };
 }
 
-export async function executeProcessCommand(clientId, commandType, parameter, token, csrfToken) {
-  const path = `/api/clients/${encodeURIComponent(clientId)}/commands`;
-  const accepted = await fetchJson(path, {
-    method: "POST",
-    body: JSON.stringify({ command_type: commandType, parameter }),
-    headers: {
-      "X-CSRF-Token": csrfToken,
-      "X-Process-Control-Token": token,
-    },
+export async function executeProcessCommand(clientId, commandType, parameter) {
+  const accepted = await rpcCall("commands.send", {
+    client_id: clientId,
+    command_type: commandType,
+    parameter,
   });
   const deadline = Date.now() + 30000;
   let command = normalizeCommand(accepted);
   while (command.status === "PENDING" && Date.now() < deadline) {
     await new Promise((resolve) => window.setTimeout(resolve, 500));
-    command = normalizeCommand(await fetchJson(`/api/commands/${encodeURIComponent(command.command_id)}`));
+    command = normalizeCommand(await rpcCall("commands.get", { command_id: command.command_id }));
   }
   if (command.status === "PENDING") {
     throw new Error("Agent chưa phản hồi trong 30 giây; kiểm tra kết nối rồi thử tải lại.");

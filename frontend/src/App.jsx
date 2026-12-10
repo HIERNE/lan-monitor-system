@@ -10,6 +10,7 @@ import ClientDetail from './pages/ClientDetail';
 import ScreenMonitor from './pages/ScreenMonitor';
 import CommandHistory from './pages/CommandHistory';
 import Settings from './pages/Settings';
+import ServerConsole from './pages/ServerConsole';
 import {
   COMMAND_TYPES,
   STATUS_ONLINE,
@@ -41,6 +42,22 @@ function AppShell() {
         <ClientAgentView />
         {notice && (
           <div className={`toast ${notice.startsWith('Lỗi') ? 'error' : ''}`}>
+            <span>
+              <Icon name={notice.startsWith('Lỗi') ? 'x' : 'check'} size={14} />
+            </span>
+            {notice}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (activePage === 'serverConsole') {
+    return (
+      <>
+        <ServerConsole />
+        {notice && (
+          <div className={`toast server-toast ${notice.startsWith('Lỗi') ? 'error' : ''}`}>
             <span>
               <Icon name={notice.startsWith('Lỗi') ? 'x' : 'check'} size={14} />
             </span>

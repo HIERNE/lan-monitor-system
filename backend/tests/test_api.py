@@ -37,7 +37,13 @@ class ApiTestCase(unittest.TestCase):
             raise unittest.SkipTest(f"Không chạy được test API: {exc}")
 
         cls._old_tcp_port = os.environ.get("TCP_PORT")
+        cls._old_agent_token = os.environ.get("AGENT_TOKEN")
+        cls._old_tcp_tls_certfile = os.environ.get("TCP_TLS_CERTFILE")
+        cls._old_tcp_tls_keyfile = os.environ.get("TCP_TLS_KEYFILE")
         os.environ["TCP_PORT"] = "0"
+        os.environ["AGENT_TOKEN"] = ""
+        os.environ["TCP_TLS_CERTFILE"] = ""
+        os.environ["TCP_TLS_KEYFILE"] = ""
         from backend.api.main import app
 
         cls.app = app
@@ -75,6 +81,18 @@ class ApiTestCase(unittest.TestCase):
             os.environ.pop("TCP_PORT", None)
         else:
             os.environ["TCP_PORT"] = cls._old_tcp_port
+        if getattr(cls, "_old_agent_token", None) is None:
+            os.environ.pop("AGENT_TOKEN", None)
+        else:
+            os.environ["AGENT_TOKEN"] = cls._old_agent_token
+        if getattr(cls, "_old_tcp_tls_certfile", None) is None:
+            os.environ.pop("TCP_TLS_CERTFILE", None)
+        else:
+            os.environ["TCP_TLS_CERTFILE"] = cls._old_tcp_tls_certfile
+        if getattr(cls, "_old_tcp_tls_keyfile", None) is None:
+            os.environ.pop("TCP_TLS_KEYFILE", None)
+        else:
+            os.environ["TCP_TLS_KEYFILE"] = cls._old_tcp_tls_keyfile
 
     def setUp(self):
         self._cleanup()
@@ -98,6 +116,7 @@ class ApiTestCase(unittest.TestCase):
     def _cleanup(self):
         with db.transaction() as cur:
             cur.execute("DELETE FROM clients WHERE client_id LIKE 'TEST:%'")
+        self.app.state.runtime.clients._handler._last_metrics_db_write.pop(CLIENT_ID, None)
 
     # ---- tiện ích ----
     def http(self, method, path, body=None):

@@ -1,4 +1,5 @@
 import base64
+import io
 import tempfile
 import unittest
 from datetime import datetime
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from backend.api.routes.remote_access import (
     PowerActionBody,
@@ -16,6 +17,7 @@ from backend.api.routes.remote_access import (
     schedule_power_action,
 )
 from backend.agent.remote_access import AgentRemoteAccess, RemoteAccessError
+from backend.models import message as protocol
 from backend.services.remote_access import RemoteAccessManager, _PendingRequest, _Session
 
 
@@ -81,7 +83,60 @@ class TestAgentRemoteAccess(unittest.TestCase):
             frame = self.remote._capture_frame()
         image_bytes = base64.b64decode(frame)
         self.assertTrue(image_bytes.startswith(b"\xff\xd8"))
-        self.assertLessEqual(len(frame), 48_000)
+        self.assertLessEqual(len(frame), protocol.MAX_REMOTE_FRAME_BASE64_BYTES)
+
+    def test_dashboard_frame_preserves_1k_resolution(self):
+        screen = Image.new("RGB", (1920, 1080), "#e8edf2")
+        draw = ImageDraw.Draw(screen)
+        for y in range(60, 1080, 80):
+            draw.rectangle((30, y, 1890, y + 48), fill="#ffffff", outline="#bcc7d1")
+            draw.text((55, y + 14), f"LAN Monitor dashboard row {y}", fill="#243447")
+
+        with patch("backend.agent.remote_access.ImageGrab.grab", return_value=screen):
+            frame = self.remote._capture_frame()
+
+        with Image.open(io.BytesIO(base64.b64decode(frame))) as captured:
+            self.assertEqual(captured.size, (1024, 576))
+        self.assertLessEqual(len(frame), protocol.MAX_REMOTE_FRAME_BASE64_BYTES)
+
+    def test_screen_frame_shrinks_high_entropy_screens_to_fit_transport_limit(self):
+        screen = Image.effect_noise((1920, 1080), 100).convert("RGB")
+        with patch("backend.agent.remote_access.ImageGrab.grab", return_value=screen):
+            frame = self.remote._capture_frame()
+        self.assertLessEqual(len(frame), protocol.MAX_REMOTE_FRAME_BASE64_BYTES)
+        packet = protocol.encode_message({
+            "type": "remote_access",
+            "data": {
+                "kind": "screen_frame",
+                "session_id": "session-01",
+                "frame": frame,
+                "client_id": "agent-01",
+                "token": "x" * 64,
+            },
+        })
+        self.assertLessEqual(len(packet), protocol.MAX_MESSAGE_BYTES)
+
+    def test_screen_error_reports_the_capture_failure(self):
+        stop_event = Mock()
+        stop_event.is_set.return_value = False
+        stop_event.wait.return_value = True
+        self.remote._stop_event = stop_event
+        self.remote._screen_enabled = True
+        with (
+            patch.object(
+                self.remote,
+                "_capture_frame",
+                side_effect=RemoteAccessError("Khung hình vượt giới hạn truyền tải"),
+            ),
+            patch.object(self.remote, "_stop"),
+        ):
+            self.remote._screen_loop("session-01")
+        error = next(
+            message["data"]
+            for message in self.client.messages
+            if message["data"]["kind"] == "screen_error"
+        )
+        self.assertEqual(error["detail"], "Khung hình vượt giới hạn truyền tải")
 
     def test_unconsented_agent_refuses_remote_session(self):
         agent = AgentRemoteAccess(

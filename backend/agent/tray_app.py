@@ -51,9 +51,23 @@ class TrayApp:
         self.remote_session_active = False
         self.remote_session_id = ""
         self.on_remote_stop_fn: Callable[[], None] = lambda: None
+        self.is_autostart_fn: Callable[[], bool] = lambda: False
+        self.on_toggle_autostart_fn: Callable[[], bool] = lambda: False
 
     def set_remote_stop_callback(self, callback: Callable[[], None]) -> None:
         self.on_remote_stop_fn = callback
+
+    @staticmethod
+    def _fit_tooltip(title: str) -> str:
+        return title[:127]
+
+    def set_autostart_callbacks(
+        self,
+        is_enabled_fn: Callable[[], bool],
+        toggle_fn: Callable[[], bool],
+    ) -> None:
+        self.is_autostart_fn = is_enabled_fn
+        self.on_toggle_autostart_fn = toggle_fn
 
     def set_remote_session(self, active: bool, session_id: str) -> None:
         self.remote_session_active = active
@@ -64,7 +78,7 @@ class TrayApp:
                 self._icon.icon = self._create_icon_image(connected, active)
                 state = "ĐANG ĐƯỢC ADMIN GIÁM SÁT" if active else ("Online" if connected else "Offline")
                 suffix = f" · phiên {session_id[:8]}" if active else ""
-                self._icon.title = f"LAN Monitor Agent [{state}]{suffix}"
+                self._icon.title = self._fit_tooltip(f"LAN Monitor Agent [{state}]{suffix}")
             except Exception as exc:  # noqa: BLE001
                 log.warning("Không thể cập nhật chỉ báo remote access trên khay hệ thống: %s", exc)
         if active:
@@ -90,12 +104,13 @@ class TrayApp:
             try:
                 self._icon.icon = self._create_icon_image(connected, self.remote_session_active)
                 status_label = "Online" if connected else "Offline"
-                self._icon.title = f"LAN Monitor Agent [{status_label}]\n{message}"
+                title = f"LAN Monitor Agent [{status_label}]\n{message}"
                 if self.remote_session_active:
-                    self._icon.title = (
+                    title = (
                         "LAN Monitor Agent [ĐANG ĐƯỢC ADMIN GIÁM SÁT]\n"
                         f"{self.remote_session_id[:8]}"
                     )
+                self._icon.title = self._fit_tooltip(title)
             except Exception as exc:  # noqa: BLE001
                 log.debug("Lỗi cập nhật icon tray: %s", exc)
 
@@ -161,6 +176,11 @@ class TrayApp:
             ),
             pystray.MenuItem("Xem thông tin Agent (MOD-1.2.3)", lambda: self._show_info_dialog()),
             pystray.MenuItem("Thử kết nối lại ngay (MOD-1.2.2)", lambda: self.on_reconnect_fn()),
+            pystray.MenuItem(
+                "Tự khởi động cùng máy",
+                lambda: self.on_toggle_autostart_fn(),
+                checked=lambda item: self.is_autostart_fn(),
+            ),
             pystray.MenuItem("Khóa máy tính (MOD-1.2.4)", lambda: self._lock_workstation()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Thoát Agent (MOD-1.2.5)", lambda: self.stop()),

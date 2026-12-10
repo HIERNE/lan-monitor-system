@@ -5,11 +5,10 @@ Lệnh nguồn chỉ được gửi qua các endpoint Admin-only trong remote-ac
 
 from __future__ import annotations
 
-import hmac
 import os
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from backend.auth.dependencies import AuthenticatedUser, require_roles
 from backend.api.schemas.command_schema import CommandCreate, CommandOut
@@ -32,7 +31,6 @@ def send_command(
     client_id: str,
     body: CommandCreate,
     request: Request,
-    process_control_token: str | None = Header(default=None, alias="X-Process-Control-Token"),
     user: AuthenticatedUser = Depends(require_roles("operator", "admin", csrf=True)),
 ):
     if body.command_type in PROCESS_CONTROL_COMMAND_TYPES and user.role != "admin":
@@ -45,7 +43,7 @@ def send_command(
     if body.command_type not in ALLOWED_COMMAND_TYPES:
         raise HTTPException(422, f"command_type phải thuộc {sorted(ALLOWED_COMMAND_TYPES)}")
     if body.command_type in PROCESS_CONTROL_COMMAND_TYPES:
-        _require_process_control_token(process_control_token)
+        _require_process_control_enabled()
         invalid_parameter = validate_command_parameter(body.command_type, body.parameter)
         if invalid_parameter:
             raise HTTPException(422, invalid_parameter)
@@ -68,12 +66,10 @@ def send_command(
     return CommandOut.from_row(_commands.get(command_id))  # PENDING đến khi có command_result
 
 
-def _require_process_control_token(supplied: str | None) -> None:
+def _require_process_control_enabled() -> None:
     expected = os.environ.get("PROCESS_CONTROL_TOKEN", "")
     if len(expected) < 32:
         raise HTTPException(503, "Process control chưa được bật trên máy chủ")
-    if not hmac.compare_digest(supplied or "", expected):
-        raise HTTPException(403, "Process control token không hợp lệ")
 
 
 @router.get("/commands", response_model=list[CommandOut])

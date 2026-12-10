@@ -13,6 +13,7 @@ from typing import Callable
 
 from PIL import Image, ImageGrab
 
+from backend.models.message import MAX_REMOTE_FRAME_BASE64_BYTES
 from backend.agent.tcp_client import TcpClient
 
 log = logging.getLogger(__name__)
@@ -21,7 +22,9 @@ MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024
 MAX_PREVIEW_BYTES = 8 * 1024
 DOWNLOAD_CHUNK_BYTES = 30 * 1024
 SAFE_PREVIEW_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".log"}
-MAX_FRAME_BASE64_BYTES = 48_000
+MAX_FRAME_DIMENSIONS = (1024, 576)
+MIN_FRAME_LONG_EDGE = 512
+FRAME_QUALITIES = (80, 70, 60, 50, 40, 30, 20, 12)
 
 
 class RemoteAccessError(ValueError):
@@ -148,10 +151,11 @@ class AgentRemoteAccess:
                     })
                 except Exception as exc:
                     log.warning("Không thể chụp màn hình cho phiên remote: %s", exc)
+                    detail = str(exc).strip() or "Không thể chụp màn hình trên Agent"
                     self._send({
                         "kind": "screen_error",
                         "session_id": session_id,
-                        "detail": "Không thể chụp màn hình trên phiên desktop hiện tại",
+                        "detail": detail[:300],
                     })
             if self._stop_event.wait(1.0):
                 break
@@ -159,15 +163,26 @@ class AgentRemoteAccess:
 
     @staticmethod
     def _capture_frame() -> str:
-        image = ImageGrab.grab()
-        image.thumbnail((960, 540), Image.Resampling.LANCZOS)
-        for quality in (55, 45, 35, 25):
-            output = io.BytesIO()
-            image.convert("RGB").save(output, format="JPEG", quality=quality, optimize=True)
-            encoded = base64.b64encode(output.getvalue()).decode("ascii")
-            if len(encoded) <= MAX_FRAME_BASE64_BYTES:
-                return encoded
-        raise RemoteAccessError("Khung hình vượt giới hạn truyền tải")
+        image = ImageGrab.grab().convert("RGB")
+        image.thumbnail(MAX_FRAME_DIMENSIONS, Image.Resampling.LANCZOS)
+        while True:
+            for quality in FRAME_QUALITIES:
+                output = io.BytesIO()
+                image.save(output, format="JPEG", quality=quality, optimize=True)
+                encoded = base64.b64encode(output.getvalue()).decode("ascii")
+                if len(encoded) <= MAX_REMOTE_FRAME_BASE64_BYTES:
+                    return encoded
+
+            longest_edge = max(image.size)
+            if longest_edge <= MIN_FRAME_LONG_EDGE:
+                break
+            scale = max(0.75, MIN_FRAME_LONG_EDGE / longest_edge)
+            next_size = tuple(max(1, round(edge * scale)) for edge in image.size)
+            if next_size == image.size:
+                break
+            image = image.resize(next_size, Image.Resampling.LANCZOS)
+
+        raise RemoteAccessError("Khung hình vẫn vượt giới hạn truyền tải sau khi giảm kích thước")
 
     def _stop(self, session_id: str, reason: str) -> None:
         with self._lock:

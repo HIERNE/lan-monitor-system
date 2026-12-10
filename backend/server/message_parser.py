@@ -16,6 +16,8 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
+from backend.models.message import MAX_REMOTE_FRAME_BASE64_BYTES
+
 
 INBOUND_TYPES = frozenset({"monitor", "heartbeat", "command_result", "remote_access"})
 COMMAND_RESULT_STATUS = frozenset({"SUCCESS", "FAILED"})
@@ -188,7 +190,8 @@ def _validate_data(message_type: str, data: dict) -> ParseError | None:
             if not data["ok"] and not isinstance(data.get("error", ""), str):
                 return ParseError("invalid_field", "response error phải là chuỗi")
         if "frame" in data and (
-            not isinstance(data["frame"], str) or len(data["frame"]) > 48_000
+            not isinstance(data["frame"], str)
+            or len(data["frame"]) > MAX_REMOTE_FRAME_BASE64_BYTES
         ):
             return ParseError("invalid_field", "frame vượt giới hạn")
         if kind == "screen_frame" and not isinstance(data.get("frame"), str):

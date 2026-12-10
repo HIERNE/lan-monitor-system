@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../components/Icons';
+import ProcessManager from '../components/commands/ProcessManager';
 import { useApp } from '../context/AppContext';
 import {
   STATUS_ONLINE,
@@ -28,6 +29,7 @@ export default function ScreenMonitor() {
   const [query, setQuery] = useState('');
   const [selectedClient, setSelectedClient] = useState(null);
   const [session, setSession] = useState(null);
+  const [isScreenExpanded, setIsScreenExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [fileListing, setFileListing] = useState(null);
@@ -38,6 +40,7 @@ export default function ScreenMonitor() {
   const [auditError, setAuditError] = useState('');
   const [powerMessage, setPowerMessage] = useState('');
   const isAdmin = user?.role === 'admin';
+  const isMacAgent = /darwin|macos|mac os/i.test(selectedClient?.os_name || '');
 
   const onlineClients = useMemo(
     () => clients.filter((client) => client.status === STATUS_ONLINE),
@@ -59,6 +62,7 @@ export default function ScreenMonitor() {
     if (session && remoteSessionClosed?.session_id === session.session_id) {
       setMessage(`Phiên đã đóng: ${remoteSessionClosed.reason || 'đã kết thúc'}`);
       setSession(null);
+      setIsScreenExpanded(false);
       setFileListing(null);
       setPreview(null);
     }
@@ -73,6 +77,7 @@ export default function ScreenMonitor() {
 
   const openSession = async (client) => {
     setSelectedClient(client);
+    setIsScreenExpanded(false);
     setLoading(true);
     setMessage('');
     setFileListing(null);
@@ -102,6 +107,7 @@ export default function ScreenMonitor() {
     try {
       await stopRemoteSession(session.session_id, csrfToken);
       setSession(null);
+      setIsScreenExpanded(false);
       setFileListing(null);
       setPreview(null);
       setMessage('Đã đóng phiên giám sát.');
@@ -163,11 +169,14 @@ export default function ScreenMonitor() {
   const handlePowerAction = async (action) => {
     if (!session || !isAdmin) return;
     const actionLabel = action === 'shutdown' ? 'tắt máy' : 'khởi động lại';
-    const delaySeconds = action === 'restart' ? 20 : 60;
+    const delaySeconds = isMacAgent ? null : 20;
     const target = selectedClient?.hostname || session.client_id;
+    const scheduleText = isMacAgent ? 'ngay sau khi macOS chấp thuận quyền' : `sau ${delaySeconds} giây`;
+    const localActionText = isMacAgent
+      ? 'macOS có thể yêu cầu quyền Automation tại máy Agent.'
+      : 'Người tại máy có thể hủy bằng lệnh shutdown /a.';
     if (!window.confirm(
-      `Xác nhận ${actionLabel} máy ${target} sau ${delaySeconds} giây? ` +
-      'Người tại máy có thể hủy bằng lệnh shutdown /a.',
+      `Xác nhận ${actionLabel} máy ${target} ${scheduleText}? ${localActionText}`,
     )) {
       return;
     }
@@ -184,13 +193,16 @@ export default function ScreenMonitor() {
       if (commandStatus === 'PENDING') {
         setPowerMessage(
           `Đã gửi lệnh ${actionLabel} tới Agent; đang chờ Agent phản hồi. ` +
-          'Không có nút xác nhận riêng trên máy Agent. Nếu Agent xử lý thành công, ' +
-          `Windows sẽ thực hiện sau ${delaySeconds} giây; người tại máy có thể hủy bằng shutdown /a.`,
+          (isMacAgent
+            ? 'macOS sẽ xử lý nếu quyền Automation của Agent được cấp.'
+            : `Windows sẽ thực hiện sau ${delaySeconds} giây; người tại máy có thể hủy bằng shutdown /a.`),
         );
       } else if (commandStatus === 'SUCCESS') {
         setPowerMessage(
-          `Agent đã nhận lệnh ${actionLabel}; Windows sẽ thực hiện sau ${delaySeconds} giây. ` +
-          'Người tại máy có thể hủy bằng shutdown /a.',
+          isMacAgent
+            ? `Agent đã gửi yêu cầu ${actionLabel} tới macOS. Nếu chưa thực hiện, kiểm tra quyền Automation tại máy.`
+            : `Agent đã nhận lệnh ${actionLabel}; Windows sẽ thực hiện sau ${delaySeconds} giây. ` +
+              'Người tại máy có thể hủy bằng shutdown /a.',
         );
       } else {
         setPowerMessage(
@@ -335,17 +347,33 @@ export default function ScreenMonitor() {
       )}
 
       {(session || loading && selectedClient) && (
-        <div className="modal-backdrop remote-modal-backdrop">
-          <section className="remote-access-modal" role="dialog" aria-modal="true" aria-label="Phiên giám sát Agent">
+        <div className={`modal-backdrop remote-modal-backdrop${isScreenExpanded ? ' screen-expanded-backdrop' : ''}`}>
+          <section
+            className={`remote-access-modal${isScreenExpanded ? ' screen-expanded' : ''}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Phiên giám sát Agent"
+          >
             <header className="remote-access-header">
               <div>
                 <span className="live-tag"><i></i> {session ? 'ĐANG GIÁM SÁT' : 'ĐANG KẾT NỐI'}</span>
                 <h2>{selectedClient?.hostname || session?.client_id}</h2>
                 <small>Phiên tự hết hạn sau tối đa 15 phút · Agent hiển thị chỉ báo hoạt động</small>
               </div>
-              <button type="button" className="icon-button" onClick={closeSession} disabled={!session || loading} aria-label="Đóng phiên">
-                <Icon name="x" />
-              </button>
+              <div className="remote-header-actions">
+                <button
+                  type="button"
+                  className="secondary-button remote-expand-button"
+                  onClick={() => setIsScreenExpanded((expanded) => !expanded)}
+                  aria-label={isScreenExpanded ? 'Thu nhỏ màn hình' : 'Phóng to màn hình'}
+                >
+                  <Icon name="monitor" size={14} />
+                  {isScreenExpanded ? 'Thu nhỏ' : 'Phóng to màn hình'}
+                </button>
+                <button type="button" className="icon-button" onClick={closeSession} disabled={!session || loading} aria-label="Đóng phiên">
+                  <Icon name="x" />
+                </button>
+              </div>
             </header>
             <div className="remote-access-body">
               <div className="remote-live-view">
@@ -422,10 +450,19 @@ export default function ScreenMonitor() {
                 )}
               </aside>
             </div>
+            {isAdmin && selectedClient && (
+              <div className="remote-process-panel">
+                <ProcessManager client={selectedClient} csrfToken={csrfToken} />
+              </div>
+            )}
             <div className="remote-power-panel">
               <div>
                 <strong>Lệnh nguồn</strong>
-                <p>Chỉ Admin · cần xác nhận · Restart chờ 20 giây, Shutdown chờ 60 giây.</p>
+                <p>
+                  {isMacAgent
+                    ? 'Chỉ Admin · macOS có thể yêu cầu quyền Automation tại máy.'
+                    : 'Chỉ Admin · cần xác nhận · Restart và Shutdown chờ 20 giây.'}
+                </p>
               </div>
               <div className="remote-power-actions">
                 <button
@@ -434,7 +471,7 @@ export default function ScreenMonitor() {
                   disabled={!isAdmin || loading}
                   onClick={() => handlePowerAction('restart')}
                 >
-                  Khởi động lại (20 giây)
+                  {isMacAgent ? 'Khởi động lại Mac' : 'Khởi động lại (20 giây)'}
                 </button>
                 <button
                   type="button"
@@ -442,7 +479,7 @@ export default function ScreenMonitor() {
                   disabled={!isAdmin || loading}
                   onClick={() => handlePowerAction('shutdown')}
                 >
-                  Tắt máy (60 giây)
+                  {isMacAgent ? 'Tắt máy Mac' : 'Tắt máy (20 giây)'}
                 </button>
               </div>
               {powerMessage && <p className="remote-power-message" role="status">{powerMessage}</p>}

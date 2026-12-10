@@ -37,9 +37,15 @@ class ApiTestCase(unittest.TestCase):
             raise unittest.SkipTest(f"Không chạy được test API: {exc}")
 
         cls._old_tcp_port = os.environ.get("TCP_PORT")
+        cls._old_agent_token = os.environ.get("AGENT_TOKEN")
         cls._old_process_control_token = os.environ.get("PROCESS_CONTROL_TOKEN")
+        cls._old_tcp_tls_certfile = os.environ.get("TCP_TLS_CERTFILE")
+        cls._old_tcp_tls_keyfile = os.environ.get("TCP_TLS_KEYFILE")
         os.environ["TCP_PORT"] = "0"
+        os.environ["AGENT_TOKEN"] = ""
         os.environ["PROCESS_CONTROL_TOKEN"] = "0123456789abcdef0123456789abcdef"
+        os.environ["TCP_TLS_CERTFILE"] = ""
+        os.environ["TCP_TLS_KEYFILE"] = ""
         from backend.api.main import app
 
         cls.app = app
@@ -77,10 +83,22 @@ class ApiTestCase(unittest.TestCase):
             os.environ.pop("TCP_PORT", None)
         else:
             os.environ["TCP_PORT"] = cls._old_tcp_port
+        if getattr(cls, "_old_agent_token", None) is None:
+            os.environ.pop("AGENT_TOKEN", None)
+        else:
+            os.environ["AGENT_TOKEN"] = cls._old_agent_token
         if getattr(cls, "_old_process_control_token", None) is None:
             os.environ.pop("PROCESS_CONTROL_TOKEN", None)
         else:
             os.environ["PROCESS_CONTROL_TOKEN"] = cls._old_process_control_token
+        if getattr(cls, "_old_tcp_tls_certfile", None) is None:
+            os.environ.pop("TCP_TLS_CERTFILE", None)
+        else:
+            os.environ["TCP_TLS_CERTFILE"] = cls._old_tcp_tls_certfile
+        if getattr(cls, "_old_tcp_tls_keyfile", None) is None:
+            os.environ.pop("TCP_TLS_KEYFILE", None)
+        else:
+            os.environ["TCP_TLS_KEYFILE"] = cls._old_tcp_tls_keyfile
 
     def setUp(self):
         self._cleanup()
@@ -202,7 +220,7 @@ class TestRest(ApiTestCase):
             with db.transaction() as cur:
                 cur.execute("DELETE FROM auth_users WHERE user_id = %s", (user_id,))
 
-    def test_viewer_cannot_manage_processes_even_with_process_token(self):
+    def test_viewer_cannot_manage_processes(self):
         username = f"viewer_process_{uuid.uuid4().hex[:12]}"
         user_id = auth_repository.create_user(username, hash_password("viewer-test-password"), "viewer")
         try:
@@ -223,7 +241,6 @@ class TestRest(ApiTestCase):
                 headers={
                     "Content-Type": "application/json",
                     "X-CSRF-Token": csrf_token,
-                    "X-Process-Control-Token": "0123456789abcdef0123456789abcdef",
                 },
             )
             try:
@@ -321,19 +338,14 @@ class TestRest(ApiTestCase):
         finally:
             sock.close()
 
-    def test_process_commands_require_token_and_return_agent_inventory(self):
+    def test_process_commands_use_admin_session_and_return_agent_inventory(self):
         sock = self.connect_agent()
         cid = urllib.parse.quote(CLIENT_ID, safe="")
         path = f"/api/clients/{cid}/commands"
-        status, _ = self.http("POST", path, {"command_type": "LIST_PROCESSES"})
-        self.assertEqual(status, 403)
-
-        token = {"X-Process-Control-Token": "0123456789abcdef0123456789abcdef"}
         status, created = self.http(
             "POST",
             path,
             {"command_type": "LIST_PROCESSES", "parameter": {}},
-            headers=token,
         )
         self.assertEqual((status, created["status"]), (202, "PENDING"))
 
@@ -357,6 +369,20 @@ class TestRest(ApiTestCase):
         self.assertEqual(json.loads(result["result_message"]), inventory)
         sock.close()
 
+    def test_process_commands_require_server_configuration(self):
+        old_token = os.environ.pop("PROCESS_CONTROL_TOKEN", None)
+        try:
+            cid = urllib.parse.quote(CLIENT_ID, safe="")
+            status, _ = self.http(
+                "POST",
+                f"/api/clients/{cid}/commands",
+                {"command_type": "LIST_PROCESSES", "parameter": {}},
+            )
+            self.assertEqual(status, 503)
+        finally:
+            if old_token is not None:
+                os.environ["PROCESS_CONTROL_TOKEN"] = old_token
+
     def test_process_termination_rejects_invalid_pid(self):
         cid = urllib.parse.quote(CLIENT_ID, safe="")
         status, _ = self.http(
@@ -366,10 +392,20 @@ class TestRest(ApiTestCase):
                 "command_type": "TERMINATE_PROCESS",
                 "parameter": {"pid": True, "process_name": "editor.exe"},
             },
-            headers={"X-Process-Control-Token": "0123456789abcdef0123456789abcdef"},
         )
         self.assertEqual(status, 422)
 
+    def test_process_group_rejects_duplicate_pids(self):
+        cid = urllib.parse.quote(CLIENT_ID, safe="")
+        status, _ = self.http(
+            "POST",
+            f"/api/clients/{cid}/commands",
+            {
+                "command_type": "TERMINATE_PROCESS_GROUP",
+                "parameter": {"pids": [42, 42], "process_name": "Zalo.exe"},
+            },
+        )
+        self.assertEqual(status, 422)
 
 class TestWebSocket(ApiTestCase):
     def test_metric_event_is_pushed(self):

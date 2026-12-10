@@ -28,6 +28,7 @@ from typing import Any, Dict, Optional, Union
 DELIMITER = "\n"
 ENCODING = "utf-8"
 MAX_MESSAGE_BYTES = 64 * 1024  # NFR-05: giới hạn kích thước 1 thông điệp
+MAX_REMOTE_FRAME_BASE64_BYTES = 58_000
 
 MSG_MONITOR = "monitor"
 MSG_HEARTBEAT = "heartbeat"
@@ -43,6 +44,7 @@ CMD_SCREEN = "SCREEN"
 CMD_GET_CONFIG = "GET_CONFIG"    # MOD-1.6.7 gửi cấu hình thiết bị
 CMD_LIST_PROCESSES = "LIST_PROCESSES"
 CMD_TERMINATE_PROCESS = "TERMINATE_PROCESS"
+CMD_TERMINATE_PROCESS_GROUP = "TERMINATE_PROCESS_GROUP"
 CMD_REMOTE_ACCESS = "REMOTE_ACCESS"
 COMMAND_TYPES = (
     CMD_PING_TEST,
@@ -52,6 +54,7 @@ COMMAND_TYPES = (
     CMD_GET_CONFIG,
     CMD_LIST_PROCESSES,
     CMD_TERMINATE_PROCESS,
+    CMD_TERMINATE_PROCESS_GROUP,
     CMD_REMOTE_ACCESS,
 )
 
@@ -227,7 +230,7 @@ def validate_message(message: Any) -> dict:
             raise ProtocolError("remote_access: kind không hợp lệ")
         if len(data["session_id"]) > 64:
             raise ProtocolError("remote_access: session_id quá dài")
-        if data.get("frame") is not None and len(data["frame"]) > 48_000:
+        if data.get("frame") is not None and len(data["frame"]) > MAX_REMOTE_FRAME_BASE64_BYTES:
             raise ProtocolError("remote_access: frame vượt giới hạn")
         if data.get("content") is not None and len(data["content"]) > 42_000:
             raise ProtocolError("remote_access: content vượt giới hạn")

@@ -8,14 +8,14 @@ pip install -r requirements.txt
 
 requirements.txt cần có psutil>=5.9 (Agent dùng để đọc CPU, RAM, ổ đĩa, mạng).
 
-Chạy TCP Server độc lập (không ghi MySQL)
+Chạy Server Core và Admin TCP
 
 Từ thư mục gốc dự án:
 
 bash
 python -m backend.server.main
 
-Cấu hình nằm trong .env (mẫu: .env.example). Lệnh này chỉ chạy Server Core với LoggingEventHandler, không ghi dữ liệu vào MySQL.
+Cấu hình `.env` (mẫu: `.env.example`) với MySQL và certificate TLS trước khi chạy. `backend.server.main` mở TCP cho Agent ở cổng 9000 và Admin Desktop RPC ở cổng 9001; cả hai dùng `TCP_TLS_CERTFILE` / `TCP_TLS_KEYFILE`. Admin TCP từ chối khởi động nếu chưa cấu hình TLS.
 
 Chạy API + TCP Server có lưu MySQL
 
@@ -29,17 +29,27 @@ Sau đó chạy:
 bash
 python -m uvicorn backend.api.main:app --host 0.0.0.0 --port 8000
 
-Lệnh này khởi động API và TCP Server cổng 9000 cùng DbEventHandler để lưu client/metrics vào MySQL. Không chạy đồng thời với `python -m backend.server.main` vì hai tiến trình cùng chiếm cổng TCP 9000. Agent trong LAN kết nối bằng IP LAN của máy chạy server, không dùng `0.0.0.0`; hãy dùng nhất quán cùng địa chỉ server để tránh chọn MAC/client_id khác khi đổi tuyến mạng. `METRICS_DB_INTERVAL_SEC` giới hạn tần suất cập nhật metrics trong MySQL theo từng Agent (mặc định 60 giây; `0` để tắt).
+Lệnh này khởi động API và TCP Server cổng 9000 cùng DbEventHandler để lưu client/metrics vào MySQL. Không chạy đồng thời với `python -m backend.server.main` vì hai tiến trình cùng chiếm cổng TCP 9000. Agent trong LAN kết nối bằng IP LAN của máy chạy server, không dùng `0.0.0.0`; hãy dùng nhất quán cùng địa chỉ server để tránh chọn MAC/client_id khác khi đổi tuyến mạng. `METRICS_DB_INTERVAL_SEC` giới hạn tần suất cập nhật metrics trong MySQL theo từng Agent (mặc định 60 giây; `0` để tắt). Admin Desktop dùng `backend.server.main` để kết nối tới Admin TCP cổng 9001.
 
 Chạy giao diện React
 
 Trong terminal khác, từ thư mục `frontend`:
 
 bash
-npm install
-npm run dev -- --host 0.0.0.0
+npm ci
+npx vite --host 0.0.0.0
 
-Mở `http://localhost:5173` trên máy chạy ứng dụng, hoặc dùng `http://<IP-LAN-của-server>:5173` từ máy khác. Dev server chuyển tiếp `/api` và `/ws` tới API ở cổng 8000. Nếu API chạy ở máy/địa chỉ khác, đặt `VITE_API_BASE_URL` trước khi chạy Vite (ví dụ `http://<IP-server>:8000`); khi gọi trực tiếp API khác origin, cần cho phép origin của giao diện trong `CORS_ORIGINS`.
+Mở `http://localhost:5173`. Đây là chế độ giao diện web, cần chạy FastAPI ở cổng 8000; Vite chuyển tiếp `/api` và `/ws` tới API. Nếu API ở địa chỉ khác, đặt `VITE_API_BASE_URL` và cho phép origin giao diện trong `CORS_ORIGINS`. Lưu ý `npm run dev` hiện chạy Electron Desktop, không phải Vite.
+
+Ứng dụng desktop Windows
+------------------------
+
+Từ thư mục `frontend`, chạy `npm run desktop` để build và mở ứng dụng Electron. Desktop kết nối trực tiếp bằng TLS tới Admin TCP cổng 9001; CA công khai trong `certs/ca.crt` được đóng gói cùng ứng dụng và dùng để xác minh certificate của Server. Khi dùng CA khác, thay CA công khai trước khi đóng gói lại. Certificate Server phải có SAN khớp IP/DNS nhập trong giao diện. Không đưa CA private key hoặc private key của Server vào ứng dụng. Để tạo bộ cài Windows NSIS, chạy `npm run desktop:windows`; đầu ra nằm trong `frontend/release`.
+
+Quản lý tiến trình
+------------------
+
+Đặt `PROCESS_CONTROL_TOKEN` trong `.env` Server thành chuỗi ngẫu nhiên tối thiểu 32 ký tự để bật tính năng; không nhập hoặc gửi token này từ giao diện. Chỉ tài khoản Admin có phiên đăng nhập hợp lệ mới được thao tác. Trên Windows/macOS, danh sách chỉ hiển thị ứng dụng giao diện đang hoạt động của cùng người dùng Agent; UI gom các PID cùng tên thành một ứng dụng. Windows dùng cửa sổ Taskbar; macOS dùng Cocoa/NSWorkspace nên không cần quyền Automation để liệt kê ứng dụng. Khi kết thúc, Agent kiểm tra lại toàn bộ PID, chủ sở hữu và trạng thái hiển thị trước khi xử lý, từ chối tiến trình hệ thống/Agent và giới hạn nhóm tối đa 64 PID. Lệnh nguồn macOS dùng System Events; chủ máy cần cấp quyền Automation cho Agent một lần tại Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Tự động hóa. Không dùng lại token này làm `AGENT_TOKEN`.
 
 Đăng nhập và phân quyền
 -----------------------
@@ -65,7 +75,7 @@ Phiên đăng nhập hết hạn sau 8 giờ theo mặc định. Đặt `AUTH_SE
 Remote access (màn hình chỉ đọc và file allowlist)
 --------------------------------------------------
 
-Tính năng này chỉ dành cho Admin và mặc định **tắt trên Agent**. Agent cần được chủ máy bật quyền và xác nhận trong hộp thoại lúc khởi động; khi có phiên, khay hệ thống hiển thị “ĐANG ĐƯỢC ADMIN GIÁM SÁT” và có mục dừng phiên. Chế độ hiện tại không điều khiển chuột/bàn phím. Admin có thể lên lịch tắt máy/khởi động lại cho đúng Agent đang chọn và Online từ trang Tổng quan hoặc trong phiên giám sát; sau khi Admin xác nhận, Agent Windows chờ 20 giây khi Restart và 60 giây khi Shutdown. Người tại máy có thể hủy bằng `shutdown /a`. Duyệt/tải file chỉ nằm trong thư mục allowlist; chỉ preview TXT/MD/CSV/JSON/LOG tối đa 8 KiB và tải tệp tối đa 5 MiB. Hệ thống ghi metadata phiên/thao tác vào `remote_sessions` và `remote_audit_events`, không ghi nội dung tệp hay khung hình.
+Tính năng này chỉ dành cho Admin và mặc định **tắt trên Agent**. Trên máy Agent, chủ máy phải đặt `AGENT_REMOTE_ACCESS_ENABLED=true`, khai báo các thư mục được đồng ý chia sẻ trong `AGENT_FILE_ROOTS` (dùng dấu `;` trên Windows), rồi khởi động lại Agent và chấp thuận hộp thoại. Nếu không khai báo thư mục, có thể xem màn hình nhưng không duyệt/tải file. Khi có phiên, khay hệ thống hiển thị “ĐANG ĐƯỢC ADMIN GIÁM SÁT” và có mục dừng phiên. Chế độ hiện tại không điều khiển chuột/bàn phím. Admin có thể lên lịch tắt máy/khởi động lại cho đúng Agent đang chọn và Online từ trang Tổng quan hoặc trong phiên giám sát. Agent Windows chờ 20 giây; trên macOS lệnh dùng System Events và có thể cần quyền Automation tại máy. Duyệt/tải file chỉ nằm trong thư mục allowlist; chỉ preview TXT/MD/CSV/JSON/LOG tối đa 8 KiB và tải tệp tối đa 5 MiB. Hệ thống ghi metadata phiên/thao tác vào `remote_sessions` và `remote_audit_events`, không ghi nội dung tệp hay khung hình.
 
 Remote access truyền màn hình và file nên **không chạy qua TCP/HTTP không mã hóa**. Dùng certificate TLS hợp lệ cho IP/DNS của Server (SAN phải khớp địa chỉ Agent dùng), cấu hình Server `.env`:
 
@@ -135,7 +145,7 @@ received_at do Server tự gán, Agent không gửi.
 
 TV4 nhận dữ liệu đã kiểm tra bằng runtime.clients.set_event_handler(...). Các hàm cần cài: on_monitor, on_heartbeat, on_command_result, on_client_connected, on_client_disconnected, on_client_timeout. received_at là giờ UTC của server, dùng để ghi last_seen.
 
-Lệnh thông thường tới Agent đang Online dùng runtime.commands.send_command(...). `SHUTDOWN` và `RESTART` chỉ được gửi qua API remote-access dành cho Admin, nhắm vào một Agent cụ thể; có thể gửi từ trang Tổng quan khi Agent Online hoặc từ phiên remote access. Restart được lên lịch sau 20 giây, Shutdown sau 60 giây; người tại máy có thể hủy bằng `shutdown /a`. Không hỗ trợ lệnh shell tùy ý.
+Lệnh thông thường tới Agent đang Online dùng runtime.commands.send_command(...). `SHUTDOWN` và `RESTART` chỉ được gửi qua API remote-access dành cho Admin, nhắm vào một Agent cụ thể; có thể gửi từ trang Tổng quan khi Agent Online hoặc từ phiên remote access. Trên Windows, Restart và Shutdown được lên lịch sau 20 giây và người tại máy có thể hủy bằng `shutdown /a`; macOS dùng System Events và có thể yêu cầu quyền Automation tại máy. Không hỗ trợ lệnh shell tùy ý.
 
 Agent thu thập dữ liệu (TV1)
 

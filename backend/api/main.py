@@ -31,6 +31,8 @@ from backend.server.main import PROJECT_ROOT, build_runtime, load_env_file
 from backend.services.monitoring_service import DbEventHandler
 from backend.services.remote_access import RemoteAccessManager
 
+load_env_file(PROJECT_ROOT / ".env")
+
 log = logging.getLogger(__name__)
 ws_manager = WebSocketManager()
 remote_access_manager = RemoteAccessManager()
@@ -73,7 +75,8 @@ app = FastAPI(title="LAN Monitor API", version="1.0.0", lifespan=lifespan)
 
 load_env_file(PROJECT_ROOT / ".env")
 origins = os.environ.get(
-    "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:4173",
 )
 app.add_middleware(
     CORSMiddleware,

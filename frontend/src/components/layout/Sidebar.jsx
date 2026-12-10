@@ -71,10 +71,10 @@ export default function Sidebar() {
       </nav>
 
       <div className="sidebar-bottom">
-        <button className="switch-view" onClick={() => navigate('clientAgent')}>
+        <button className="switch-view" onClick={() => navigate('serverConsole')}>
           <Icon name="server" />
           <span>
-            <small>Chuyển giao diện</small>Client Agent
+            <small>Trung tâm hạ tầng</small>Server Console
           </span>
           <Icon name="chevron" size={16} />
         </button>

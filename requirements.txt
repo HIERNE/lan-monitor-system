@@ -1,5 +1,6 @@
 # Core dependencies
 psutil>=5.9.0
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
 python-dotenv>=1.0.0
 
 # Agent System Tray & GUI

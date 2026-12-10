@@ -79,13 +79,14 @@ def _public_user(user: dict) -> dict:
 
 
 def _set_session_cookie(response: Response, token: str, lifetime_hours: int) -> None:
+    secure = session_cookie_secure()
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         max_age=lifetime_hours * 3600,
         httponly=True,
-        secure=session_cookie_secure(),
-        samesite="lax",
+        secure=secure,
+        samesite="none" if secure else "lax",
         path="/",
     )
 

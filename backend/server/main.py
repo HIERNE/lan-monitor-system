@@ -60,13 +60,62 @@ def load_env_file(path: Path) -> None:
 
 
 def main() -> None:
+    import mysql.connector
+
+    from backend.repositories.client_repository import ClientRepository
+    from backend.server.admin_tcp_server import AdminTcpServer
+    from backend.server.tcp_server import create_tls_context
+    from backend.services.monitoring_service import DbEventHandler
+    from backend.services.remote_access import RemoteAccessManager
+
     load_env_file(PROJECT_ROOT / ".env")
     configure_logging("server", os.environ.get("LOG_LEVEL", "INFO"))
-    runtime = build_runtime()
+
+    admin_tls_context = create_tls_context(
+        os.environ.get("TCP_TLS_CERTFILE", "").strip(),
+        os.environ.get("TCP_TLS_KEYFILE", "").strip(),
+        required=True,
+    )
+
+    try:
+        count = ClientRepository().mark_all_offline()
+        log.info("đặt %s máy về Offline khi khởi động", count)
+    except mysql.connector.Error as exc:
+        log.error("MySQL chưa sẵn sàng khi khởi động: %s", exc)
+
+    admin_server_ref: list[AdminTcpServer] = []
+
+    def _notify_all(event: dict) -> None:
+        if admin_server_ref:
+            admin_server_ref[0].push_event(event)
+
+    def _notify_user(user_id: int, event: dict) -> None:
+        if admin_server_ref:
+            admin_server_ref[0].push_user_event(user_id, event)
+
+    remote_access = RemoteAccessManager()
+    runtime = build_runtime(
+        handler=DbEventHandler(
+            notifier=_notify_all,
+            remote_access=remote_access,
+        )
+    )
+    remote_access.bind(runtime.connections, _notify_user)
+    remote_access.start_expiry_worker()
+
+    admin_server = AdminTcpServer(
+        runtime=runtime,
+        remote_access=remote_access,
+        ssl_context=admin_tls_context,
+    )
+    admin_server_ref.append(admin_server)
+    admin_server.start_background()
+
     log.info(
-        "Server Core lắng nghe %s:%s (tối đa %s Agent)",
+        "Server Core lắng nghe Agent TCP %s:%s | Admin TCP :%s (tối đa %s Agent)",
         runtime.config.host,
         runtime.config.port,
+        admin_server.port,
         runtime.config.max_clients,
     )
     try:
@@ -74,6 +123,8 @@ def main() -> None:
     except KeyboardInterrupt:
         log.info("nhận tín hiệu dừng")
     finally:
+        remote_access.stop()
+        admin_server.stop()
         runtime.server.stop()
 
 

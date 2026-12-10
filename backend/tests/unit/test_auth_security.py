@@ -1,9 +1,10 @@
 import unittest
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from starlette.requests import Request
 
+from backend.api.routes.auth import _set_session_cookie
 from backend.auth.dependencies import require_roles
 from backend.auth.security import hash_password, token_digest, tokens_match, verify_password
 
@@ -32,6 +33,20 @@ def make_request(cookie=None, csrf=None):
 
 
 class TestAuthSecurity(unittest.TestCase):
+    def test_secure_sessions_allow_cross_origin_desktop_cookie(self):
+        response = Response()
+        with patch("backend.api.routes.auth.session_cookie_secure", return_value=True):
+            _set_session_cookie(response, "opaque-token", 8)
+        cookie = response.headers["set-cookie"].lower()
+        self.assertIn("samesite=none", cookie)
+        self.assertIn("secure", cookie)
+
+        response = Response()
+        with patch("backend.api.routes.auth.session_cookie_secure", return_value=False):
+            _set_session_cookie(response, "opaque-token", 8)
+        self.assertIn("samesite=lax", response.headers["set-cookie"].lower())
+        self.assertNotIn("; secure", response.headers["set-cookie"].lower())
+
     def test_password_hash_is_salted_and_verified(self):
         first = hash_password("a-long-test-password")
         second = hash_password("a-long-test-password")

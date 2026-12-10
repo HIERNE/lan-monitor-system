@@ -18,6 +18,25 @@ from backend.server.connection_manager import ConnectionManager
 log = logging.getLogger(__name__)
 
 
+def create_tls_context(
+    certfile: str,
+    keyfile: str,
+    *,
+    required: bool = False,
+) -> ssl.SSLContext | None:
+    if bool(certfile) != bool(keyfile):
+        raise ValueError("TCP_TLS_CERTFILE và TCP_TLS_KEYFILE phải được cấu hình cùng nhau")
+    if not certfile:
+        if required:
+            raise ValueError("Admin TCP yêu cầu cấu hình chứng chỉ TLS")
+        return None
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(certfile, keyfile)
+    return context
+
+
 @dataclass(frozen=True)
 class ServerConfig:
     host: str = "0.0.0.0"
@@ -112,13 +131,10 @@ class TcpServer:
     def _open_listener(self) -> None:
         if self._listener is not None:
             return
-        if bool(self.config.tls_certfile) != bool(self.config.tls_keyfile):
-            raise ValueError("TCP_TLS_CERTFILE và TCP_TLS_KEYFILE phải được cấu hình cùng nhau")
-        if self.config.tls_certfile:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.minimum_version = ssl.TLSVersion.TLSv1_2
-            context.load_cert_chain(self.config.tls_certfile, self.config.tls_keyfile)
-            self._tls_context = context
+        self._tls_context = create_tls_context(
+            self.config.tls_certfile,
+            self.config.tls_keyfile,
+        )
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:

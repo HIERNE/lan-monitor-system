@@ -93,17 +93,44 @@ class AgentApp:
             agent_token=self.agent_token,
         )
 
-        # Khởi tạo System Tray UI
+        # Khởi tạo UI (mặc định mở cửa sổ ClientAgentWindow; --tray-only dùng System Tray)
         server_addr = f"{self.server_host}:{self.server_port}"
-        self.tray = TrayApp(
-            client_id=self.client_id,
-            hostname=self.hostname,
-            server_address=server_addr,
-            is_connected_fn=lambda: self.tcp_client.is_connected,
-            on_reconnect_fn=self.tcp_client.connect,
-            on_exit_fn=self.stop,
-            collector=self.collector,
-        )
+        from backend.agent.autostart import is_autostart_enabled, toggle_autostart
+
+        def _reconnect_to(host: str, port: int) -> None:
+            self.server_host = host
+            self.server_port = int(port)
+            self.tcp_client.host = host
+            self.tcp_client.port = int(port)
+            self.tcp_client.connect()
+
+        if getattr(self, "tray_only", False):
+            self.tray = TrayApp(
+                client_id=self.client_id,
+                hostname=self.hostname,
+                server_address=server_addr,
+                is_connected_fn=lambda: self.tcp_client.is_connected,
+                on_reconnect_fn=self.tcp_client.connect,
+                on_exit_fn=self.stop,
+                collector=self.collector,
+            )
+            self.tray.set_autostart_callbacks(is_autostart_enabled, toggle_autostart)
+        else:
+            from backend.agent.agent_window import ClientAgentWindow
+
+            self.tray = ClientAgentWindow(
+                client_id=self.client_id,
+                hostname=self.hostname,
+                server_host=self.server_host,
+                server_port=self.server_port,
+                is_connected_fn=lambda: self.tcp_client.is_connected,
+                on_reconnect_fn=_reconnect_to,
+                on_exit_fn=self.stop,
+                is_autostart_fn=is_autostart_enabled,
+                on_toggle_autostart_fn=toggle_autostart,
+                collector=self.collector,
+            )
+
         self.tcp_client.set_on_status_callback(self._on_tcp_status)
         self.remote_access = AgentRemoteAccess(
             self.tcp_client,
@@ -114,7 +141,8 @@ class AgentApp:
             file_roots=file_roots or [],
             set_tray_session=self.tray.set_remote_session,
         )
-        self.tray.set_remote_stop_callback(self.remote_access.stop_local)
+        if hasattr(self.tray, "set_remote_stop_callback"):
+            self.tray.set_remote_stop_callback(self.remote_access.stop_local)
         self.command_handler = CommandHandler(
             client=self.tcp_client,
             client_id=self.client_id,
@@ -262,6 +290,11 @@ def main() -> None:
         help="Chạy ngầm không mở biểu tượng System Tray (Console Mode)",
     )
     parser.add_argument(
+        "--no-autostart",
+        action="store_true",
+        help="Không tự đăng ký khởi động cùng hệ điều hành",
+    )
+    parser.add_argument(
         "--log-level",
         default=os.getenv("LOG_LEVEL", "INFO"),
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -284,6 +317,11 @@ def main() -> None:
         remote_access_consented = False
 
     configure_logging("agent", args.log_level)
+
+    if not args.no_autostart:
+        from backend.agent.autostart import ensure_autostart_default
+
+        ensure_autostart_default()
 
     agent = AgentApp(
         server_host=args.server_host,

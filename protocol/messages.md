@@ -106,14 +106,27 @@ json
 
 Server gửi bằng send_command(client_id=..., command_id=..., command_type="PING_TEST", parameter={}). Khóa tham số là parameter (không phải params).
 
-Trường	Kiểu	Bắt buộc	Ý nghĩa
-command_id	chuỗi khác rỗng	có	Mã lệnh duy nhất, dùng để ghép với kết quả (ví dụ cmd-1)
-command_type	một trong PING_TEST, SHUTDOWN, RESTART, SCREEN, GET_CONFIG, REMOTE_ACCESS	có	Loại lệnh
-client_id	chuỗi khác rỗng	không	Máy đích
-parameter	đối tượng JSON (có thể rỗng {})	không	Tham số riêng của lệnh
-sent_at	ISO-8601	không	Thời điểm Server gửi
+| Trường | Kiểu | Bắt buộc | Ý nghĩa |
+|---|---|---|---|
+| `command_id` | Chuỗi khác rỗng | Có | Mã lệnh duy nhất, dùng để ghép với kết quả (ví dụ `cmd-1`) |
+| `command_type` | Một trong `PING_TEST`, `SHUTDOWN`, `RESTART`, `SCREEN`, `GET_CONFIG`, `LIST_PROCESSES`, `TERMINATE_PROCESS`, `TERMINATE_PROCESS_GROUP`, `REMOTE_ACCESS` | Có | Loại lệnh |
+| `client_id` | Chuỗi khác rỗng | Không | Máy đích |
+| `parameter` | Đối tượng JSON (có thể rỗng `{}`) | Không | Tham số riêng của lệnh |
+| `sent_at` | ISO-8601 | Không | Thời điểm Server gửi |
 
-Bản giữa kỳ chỉ cho phép PING_TEST (lệnh mô phỏng). SHUTDOWN, RESTART chỉ bật khi đã có xác thực, phân quyền và bước xác nhận.
+Bản hiện tại cho phép PING_TEST và ba lệnh quản lý tiến trình. Chúng yêu cầu
+phiên đăng nhập Admin, CSRF token hợp lệ và PROCESS_CONTROL_TOKEN được cấu hình
+trên Server (tối thiểu 32 ký tự) để bật tính năng:
+
+- LIST_PROCESSES nhận parameter `{}` và trả danh sách ứng dụng giao diện đang hoạt động dạng JSON trong `command_result.result_message`.
+- TERMINATE_PROCESS nhận `{"pid":1234,"process_name":"notepad.exe"}` để kết thúc một PID cụ thể.
+- TERMINATE_PROCESS_GROUP nhận `{"pids":[1234,1235],"process_name":"Zalo.exe"}` để kết thúc các PID cùng tên sau khi Agent kiểm tra lại quyền sở hữu, tên và trạng thái hiển thị. Giới hạn 64 PID; UI phải xác nhận số lượng và tên ứng dụng trước khi gửi.
+
+SHUTDOWN/RESTART chỉ được gửi qua API remote-access dành cho Admin; Windows dùng
+đếm ngược 20 giây, macOS dùng System Events và có thể yêu cầu quyền Automation
+tại máy. SCREEN và GET_CONFIG không nằm trong allowlist REST command hiện tại.
+REMOTE_ACCESS dùng giao thức phiên riêng, không nhận qua endpoint command
+thông thường.
 
 json
 {
@@ -155,8 +168,10 @@ Chỉ dùng trong phiên Admin đã mở khi Agent được chủ máy cho phép
 cần `client_id`, `session_id`, `kind` và `token` nếu Server bật AGENT_TOKEN.
 Các `kind` hợp lệ: `response`, `screen_frame`, `screen_error`,
 `download_begin`, `download_chunk`, `download_end`, `session_closed`.
-Khung hình truyền JPEG base64, dưới 48 KB mỗi thông điệp. Dữ liệu file truyền
-theo chunk trong phiên đang hoạt động; không ghi payload vào log hoặc audit DB.
+Khung hình truyền JPEG base64, tối đa 58 KB cho trường frame; mục tiêu ảnh là
+1024x576, Agent tự giảm chất lượng và độ phân giải khi cần để vừa giới hạn
+thông điệp 64 KB. Dữ liệu file truyền theo chunk
+trong phiên đang hoạt động; không ghi payload vào log hoặc audit DB.
 Chỉ bật tính năng này khi TCP được bảo vệ bằng TLS.
 
 3. Cách dùng trong code
@@ -192,4 +207,4 @@ commands	các trường của command và command_result
 
 6. Hạn chế đã biết
 client_id theo MAC chỉ là định danh thử nghiệm (MAC có thể đổi hoặc bị giả mạo). Có thể nâng cấp sang UUID lưu bền vững mà không đổi giao thức.
-Chưa mã hóa (TLS): chỉ dùng trong LAN thử nghiệm.
+Agent TCP hỗ trợ TLS tùy chọn; triển khai thực tế nên bật TLS và cấu hình CA tin cậy ở Agent. Admin TCP luôn yêu cầu TLS.

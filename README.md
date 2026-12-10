@@ -36,10 +36,10 @@ Chạy giao diện React
 Trong terminal khác, từ thư mục `frontend`:
 
 bash
-npm install
-npm run dev -- --host 0.0.0.0
+npm ci
+npx vite --host 0.0.0.0
 
-Mở `http://localhost:5173` trên máy chạy ứng dụng, hoặc dùng `http://<IP-LAN-của-server>:5173` từ máy khác. Dev server chuyển tiếp `/api` và `/ws` tới API ở cổng 8000. Nếu API chạy ở máy/địa chỉ khác, đặt `VITE_API_BASE_URL` trước khi chạy Vite (ví dụ `http://<IP-server>:8000`); khi gọi trực tiếp API khác origin, cần cho phép origin của giao diện trong `CORS_ORIGINS`.
+Mở `http://localhost:5173`. Đây là chế độ giao diện web, cần chạy FastAPI ở cổng 8000; Vite chuyển tiếp `/api` và `/ws` tới API. Nếu API ở địa chỉ khác, đặt `VITE_API_BASE_URL` và cho phép origin giao diện trong `CORS_ORIGINS`. Lưu ý `npm run dev` hiện chạy Electron Desktop, không phải Vite.
 
 Ứng dụng desktop Windows
 ------------------------

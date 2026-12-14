@@ -86,7 +86,7 @@ class TestAgentRemoteAccess(unittest.TestCase):
         self.assertTrue(frame.startswith(b"\xff\xd8"))
         self.assertLessEqual(len(frame), MAX_FRAME_BYTES)
 
-    def test_dashboard_frame_preserves_1k_resolution(self):
+    def test_dashboard_frame_preserves_full_hd_resolution(self):
         screen = Image.new("RGB", (1920, 1080), "#e8edf2")
         draw = ImageDraw.Draw(screen)
         for y in range(60, 1080, 80):
@@ -97,7 +97,7 @@ class TestAgentRemoteAccess(unittest.TestCase):
             frame = self.remote._capture_frame()
 
         with Image.open(io.BytesIO(frame)) as captured:
-            self.assertEqual(captured.size, (1024, 576))
+            self.assertEqual(captured.size, (1920, 1080))
         self.assertLessEqual(len(frame), MAX_FRAME_BYTES)
 
     def test_screen_frame_shrinks_high_entropy_screens_to_fit_udp_limit(self):

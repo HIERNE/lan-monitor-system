@@ -12,6 +12,21 @@ MAX_LIMIT = 500
 
 
 class CommandRepository:
+    def expire_pending(self, timeout_seconds: int = 300) -> int:
+        timeout_seconds = max(30, int(timeout_seconds))
+        with transaction() as cur:
+            cur.execute(
+                "UPDATE commands SET status = %s, result_message = %s, completed_at = UTC_TIMESTAMP(3) "
+                "WHERE status = %s AND created_at < UTC_TIMESTAMP(3) - INTERVAL %s SECOND",
+                (
+                    "FAILED",
+                    f"Hết thời gian chờ phản hồi Agent sau {timeout_seconds} giây",
+                    PENDING,
+                    timeout_seconds,
+                ),
+            )
+            return cur.rowcount
+
     def create(self, command_id: str, client_id: str, command_type: str,
                parameter: dict | None = None) -> None:
         with transaction() as cur:

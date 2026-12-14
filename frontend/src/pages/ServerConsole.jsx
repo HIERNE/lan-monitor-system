@@ -329,16 +329,13 @@ export default function ServerConsole() {
                 <button
                   type="button"
                   className={running ? 'server-stop-button' : 'server-start-button'}
+                  disabled
+                  title="Khởi động/dừng Server phải thực hiện bằng terminal"
                   onClick={() => {
-                    setRunning((value) => !value);
-                    notify(
-                      running
-                        ? 'Đã chuyển trạng thái giám sát Server Core sang tạm dừng'
-                        : 'Server Core đã hoạt động trở lại'
-                    );
+                    notify('Quản lý vòng đời Server tại terminal; nút này không dừng tiến trình thật');
                   }}
                 >
-                  <Icon name="power" size={16} /> {running ? 'Dừng dịch vụ' : 'Khởi động dịch vụ'}
+                  <Icon name="power" size={16} /> {running ? 'Server đang chạy' : 'Server tạm dừng'}
                 </button>
               </div>
             </section>
@@ -664,6 +661,13 @@ export default function ServerConsole() {
                   name: 'TCP Receive',
                   detail: `Nhận byte stream từ Client (:${tcpPort})`,
                   metric: `${onlineClients.length} sockets`,
+                },
+                {
+                  icon: 'monitor',
+                  step: 'UDP',
+                  name: 'Screen UDP',
+                  detail: 'Nhận frame AES-GCM đã chia mảnh',
+                  metric: 'UDP :9002',
                 },
                 {
                   icon: 'storage',

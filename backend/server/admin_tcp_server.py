@@ -475,6 +475,7 @@ class AdminTcpServer:
             self._authenticate(conn, token, "viewer", "operator", "admin")
             client_id = params.get("client_id")
             limit = min(CMD_MAX_LIMIT, max(1, int(params.get("limit", 100))))
+            self._commands_repo.expire_pending()
             return [CommandOut.from_row(row).model_dump() for row in self._commands_repo.list_recent(client_id, limit)]
 
         if action == "commands.get":

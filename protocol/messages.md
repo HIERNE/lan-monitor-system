@@ -172,8 +172,8 @@ Các `kind` TCP hợp lệ: `response`, `screen_error`,
 `REMOTE_SCREEN_UDP_PORT`), không nằm trong JSON/TCP. Server cấp khóa ngẫu nhiên
 riêng cho mỗi phiên qua TLS TCP; mỗi datagram dùng AES-GCM, có session ID, số
 thứ tự frame/mảnh và kích thước đích. Datagrams tối đa 1200 byte; JPEG tối đa
-43,500 byte, frame không đầy đủ hoặc quá hạn sẽ bị bỏ. Agent nhắm mục tiêu
-1024x576 và giảm chất lượng/kích thước nếu cần. Điều khiển phiên và dữ liệu
+750.000 byte, frame không đầy đủ hoặc quá hạn sẽ bị bỏ. Agent nhắm mục tiêu
+2048x1152 và giảm chất lượng/kích thước nếu cần. Điều khiển phiên và dữ liệu
 file vẫn đi qua TCP/TLS; không ghi payload vào log hoặc audit DB. Chỉ mở
 UDP 9002 trên mạng nội bộ tin cậy.
 

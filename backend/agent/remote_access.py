@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import ctypes
 import io
 import logging
 import os
 import socket
+import sys
 import threading
 import time
 from pathlib import Path, PurePosixPath
@@ -23,9 +25,46 @@ MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024
 MAX_PREVIEW_BYTES = 8 * 1024
 DOWNLOAD_CHUNK_BYTES = 30 * 1024
 SAFE_PREVIEW_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".log"}
-MAX_FRAME_DIMENSIONS = (2048, 1152)
+MAX_FRAME_DIMENSIONS = (2560, 1440)
 MIN_FRAME_LONG_EDGE = 640
-FRAME_QUALITIES = (82, 76, 70, 64, 58, 52, 46)
+# Ưu tiên 4:4:4 (subsampling=0) để chữ/UI sắc nét; chỉ lùi về 4:2:0 trước khi giảm độ phân giải.
+FRAME_ENCODING_PROFILES = (
+    (88, 0),
+    (82, 0),
+    (76, 0),
+    (70, 0),
+    (76, 2),
+    (68, 2),
+    (60, 2),
+    (52, 2),
+    (46, 2),
+)
+UDP_PACING_BURST_PACKETS = 32
+UDP_PACING_DELAY_SECONDS = 0.001
+_DPI_AWARENESS_CONFIGURED = False
+
+
+def _ensure_windows_dpi_awareness() -> None:
+    global _DPI_AWARENESS_CONFIGURED
+    if _DPI_AWARENESS_CONFIGURED or sys.platform != "win32":
+        return
+    _DPI_AWARENESS_CONFIGURED = True
+    try:
+        user32 = ctypes.windll.user32
+        if hasattr(user32, "SetProcessDpiAwarenessContext"):
+            if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+                return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
 
 
 class RemoteAccessError(ValueError):
@@ -184,8 +223,13 @@ class AgentRemoteAccess:
                             frame,
                             udp_key,
                         )
-                        for packet in packets:
+                        for packet_index, packet in enumerate(packets, start=1):
                             udp_socket.sendto(packet, (self.client.host, udp_port))
+                            if (
+                                len(packets) > UDP_PACING_BURST_PACKETS
+                                and packet_index % UDP_PACING_BURST_PACKETS == 0
+                            ):
+                                time.sleep(UDP_PACING_DELAY_SECONDS)
                     except Exception as exc:
                         log.warning("Không thể truyền màn hình qua UDP: %s", exc)
                         detail = str(exc).strip() or "Không thể chụp màn hình trên Agent"
@@ -202,12 +246,19 @@ class AgentRemoteAccess:
 
     @staticmethod
     def _capture_frame() -> bytes:
+        _ensure_windows_dpi_awareness()
         image = ImageGrab.grab().convert("RGB")
         image.thumbnail(MAX_FRAME_DIMENSIONS, Image.Resampling.LANCZOS)
         while True:
-            for quality in FRAME_QUALITIES:
+            for quality, subsampling in FRAME_ENCODING_PROFILES:
                 output = io.BytesIO()
-                image.save(output, format="JPEG", quality=quality, optimize=True)
+                image.save(
+                    output,
+                    format="JPEG",
+                    quality=quality,
+                    subsampling=subsampling,
+                    optimize=True,
+                )
                 frame = output.getvalue()
                 if len(frame) <= MAX_FRAME_BYTES:
                     return frame

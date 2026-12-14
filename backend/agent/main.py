@@ -38,6 +38,28 @@ from backend.logging_config import configure_logging
 log = logging.getLogger("backend.agent")
 
 
+def enable_windows_dpi_awareness() -> None:
+    """Bật Per-Monitor DPI awareness trên Windows để ImageGrab chụp đúng độ phân giải thật."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        if hasattr(user32, "SetProcessDpiAwarenessContext"):
+            if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+                return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
 class AgentApp:
     """Ứng dụng Client Agent hoàn chỉnh."""
 
@@ -232,6 +254,7 @@ class AgentApp:
 
 
 def main() -> None:
+    enable_windows_dpi_awareness()
     parser = argparse.ArgumentParser(description="LAN Monitor System - Client Agent")
     parser.add_argument(
         "--server-host",

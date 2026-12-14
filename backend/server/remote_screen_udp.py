@@ -64,6 +64,10 @@ class RemoteScreenUdpServer:
             return
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+        except OSError:
+            pass
+        try:
             sock.bind((self.host, self.port))
         except OSError:
             sock.close()

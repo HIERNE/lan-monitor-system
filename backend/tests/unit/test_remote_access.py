@@ -100,6 +100,14 @@ class TestAgentRemoteAccess(unittest.TestCase):
             self.assertEqual(captured.size, (1920, 1080))
         self.assertLessEqual(len(frame), MAX_FRAME_BYTES)
 
+    def test_wqhd_frame_is_capped_at_qhd_dimensions(self):
+        screen = Image.new("RGB", (2560, 1440), "#e8edf2")
+        with patch("backend.agent.remote_access.ImageGrab.grab", return_value=screen):
+            frame = self.remote._capture_frame()
+        with Image.open(io.BytesIO(frame)) as captured:
+            self.assertEqual(captured.size, (2560, 1440))
+        self.assertLessEqual(len(frame), MAX_FRAME_BYTES)
+
     def test_screen_frame_shrinks_high_entropy_screens_to_fit_udp_limit(self):
         screen = Image.effect_noise((1920, 1080), 100).convert("RGB")
         with patch("backend.agent.remote_access.ImageGrab.grab", return_value=screen):

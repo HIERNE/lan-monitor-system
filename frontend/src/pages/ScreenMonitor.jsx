@@ -30,6 +30,8 @@ export default function ScreenMonitor() {
   const [selectedClient, setSelectedClient] = useState(null);
   const [session, setSession] = useState(null);
   const [isScreenExpanded, setIsScreenExpanded] = useState(false);
+  const [showToolsPanel, setShowToolsPanel] = useState(false);
+  const [frameSize, setFrameSize] = useState(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [fileListing, setFileListing] = useState(null);
@@ -63,6 +65,8 @@ export default function ScreenMonitor() {
       setMessage(`Phiên đã đóng: ${remoteSessionClosed.reason || 'đã kết thúc'}`);
       setSession(null);
       setIsScreenExpanded(false);
+      setShowToolsPanel(false);
+      setFrameSize(null);
       setFileListing(null);
       setPreview(null);
     }
@@ -78,6 +82,8 @@ export default function ScreenMonitor() {
   const openSession = async (client) => {
     setSelectedClient(client);
     setIsScreenExpanded(false);
+    setShowToolsPanel(false);
+    setFrameSize(null);
     setLoading(true);
     setMessage('');
     setFileListing(null);
@@ -108,6 +114,8 @@ export default function ScreenMonitor() {
       await stopRemoteSession(session.session_id, csrfToken);
       setSession(null);
       setIsScreenExpanded(false);
+      setShowToolsPanel(false);
+      setFrameSize(null);
       setFileListing(null);
       setPreview(null);
       setMessage('Đã đóng phiên giám sát.');
@@ -363,6 +371,14 @@ export default function ScreenMonitor() {
               <div className="remote-header-actions">
                 <button
                   type="button"
+                  className={`secondary-button remote-expand-button${showToolsPanel ? ' active' : ''}`}
+                  onClick={() => setShowToolsPanel((visible) => !visible)}
+                >
+                  <Icon name="cpu" size={14} />
+                  {showToolsPanel ? 'Ẩn tiến trình & nguồn' : 'Tiến trình & nguồn'}
+                </button>
+                <button
+                  type="button"
                   className="secondary-button remote-expand-button"
                   onClick={() => setIsScreenExpanded((expanded) => !expanded)}
                   aria-label={isScreenExpanded ? 'Thu nhỏ màn hình' : 'Phóng to màn hình'}
@@ -378,7 +394,16 @@ export default function ScreenMonitor() {
             <div className="remote-access-body">
               <div className="remote-live-view">
                 {frame ? (
-                  <img src={`data:image/jpeg;base64,${frame.frame}`} alt={`Màn hình ${selectedClient?.hostname || ''}`} />
+                  <img
+                    src={`data:image/jpeg;base64,${frame.frame}`}
+                    alt={`Màn hình ${selectedClient?.hostname || ''}`}
+                    onLoad={(event) => {
+                      const img = event.currentTarget;
+                      if (img.naturalWidth && img.naturalHeight) {
+                        setFrameSize({ width: img.naturalWidth, height: img.naturalHeight });
+                      }
+                    }}
+                  />
                 ) : (
                   <div className="remote-frame-empty">
                     <Icon name="monitor" size={32} />
@@ -450,43 +475,49 @@ export default function ScreenMonitor() {
                 )}
               </aside>
             </div>
-            {isAdmin && selectedClient && (
+            {showToolsPanel && isAdmin && selectedClient && (
               <div className="remote-process-panel">
                 <ProcessManager client={selectedClient} csrfToken={csrfToken} />
               </div>
             )}
-            <div className="remote-power-panel">
-              <div>
-                <strong>Lệnh nguồn</strong>
-                <p>
-                  {isMacAgent
-                    ? 'Chỉ Admin · macOS có thể yêu cầu quyền Automation tại máy.'
-                    : 'Chỉ Admin · cần xác nhận · Restart và Shutdown chờ 20 giây.'}
-                </p>
+            {showToolsPanel && (
+              <div className="remote-power-panel">
+                <div>
+                  <strong>Lệnh nguồn</strong>
+                  <p>
+                    {isMacAgent
+                      ? 'Chỉ Admin · macOS có thể yêu cầu quyền Automation tại máy.'
+                      : 'Chỉ Admin · cần xác nhận · Restart và Shutdown chờ 20 giây.'}
+                  </p>
+                </div>
+                <div className="remote-power-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={!isAdmin || loading}
+                    onClick={() => handlePowerAction('restart')}
+                  >
+                    {isMacAgent ? 'Khởi động lại Mac' : 'Khởi động lại (20 giây)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="danger-button"
+                    disabled={!isAdmin || loading}
+                    onClick={() => handlePowerAction('shutdown')}
+                  >
+                    {isMacAgent ? 'Tắt máy Mac' : 'Tắt máy (20 giây)'}
+                  </button>
+                </div>
+                {powerMessage && <p className="remote-power-message" role="status">{powerMessage}</p>}
               </div>
-              <div className="remote-power-actions">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={!isAdmin || loading}
-                  onClick={() => handlePowerAction('restart')}
-                >
-                  {isMacAgent ? 'Khởi động lại Mac' : 'Khởi động lại (20 giây)'}
-                </button>
-                <button
-                  type="button"
-                  className="danger-button"
-                  disabled={!isAdmin || loading}
-                  onClick={() => handlePowerAction('shutdown')}
-                >
-                  {isMacAgent ? 'Tắt máy Mac' : 'Tắt máy (20 giây)'}
-                </button>
-              </div>
-              {powerMessage && <p className="remote-power-message" role="status">{powerMessage}</p>}
-            </div>
+            )}
             <footer className="remote-access-footer">
               <span>{session ? `Hết hạn: ${new Date(session.expires_at).toLocaleTimeString()}` : 'Đang khởi tạo phiên'}</span>
-              <span>{frame ? `Hình ảnh cập nhật ${new Date(frame.captured_at).toLocaleTimeString()}` : 'Chưa nhận hình ảnh'}</span>
+              <span>
+                {frame
+                  ? `Cập nhật ${new Date(frame.captured_at).toLocaleTimeString()}${frameSize ? ` · ${frameSize.width}×${frameSize.height}` : ''}`
+                  : 'Chưa nhận hình ảnh'}
+              </span>
               <button type="button" className="stop-button" onClick={closeSession} disabled={!session || loading}>
                 Đóng phiên
               </button>

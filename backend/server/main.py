@@ -64,6 +64,7 @@ def main() -> None:
 
     from backend.repositories.client_repository import ClientRepository
     from backend.server.admin_tcp_server import AdminTcpServer
+    from backend.server.remote_screen_udp import RemoteScreenUdpServer
     from backend.server.tcp_server import create_tls_context
     from backend.services.monitoring_service import DbEventHandler
     from backend.services.remote_access import RemoteAccessManager
@@ -84,16 +85,29 @@ def main() -> None:
         log.error("MySQL chưa sẵn sàng khi khởi động: %s", exc)
 
     admin_server_ref: list[AdminTcpServer] = []
+    remote_access_ref: list[RemoteAccessManager] = []
 
-    def _notify_all(event: dict) -> None:
+    def _notify_all(event_type: str, payload: dict) -> None:
         if admin_server_ref:
-            admin_server_ref[0].push_event(event)
+            admin_server_ref[0].push_event({"type": event_type, "data": payload})
 
-    def _notify_user(user_id: int, event: dict) -> None:
+    def _notify_user(user_id: int, event_type: str, payload: dict) -> None:
         if admin_server_ref:
-            admin_server_ref[0].push_user_event(user_id, event)
+            admin_server_ref[0].push_user_event(
+                user_id,
+                {"type": event_type, "data": payload},
+            )
 
-    remote_access = RemoteAccessManager()
+    def _notify_udp_frame(session_id: str, client_id: str, frame: bytes) -> None:
+        if remote_access_ref:
+            remote_access_ref[0].handle_udp_frame(session_id, client_id, frame)
+
+    udp_host = os.environ.get("REMOTE_SCREEN_UDP_HOST", "0.0.0.0").strip() or "0.0.0.0"
+    udp_port = int(os.environ.get("REMOTE_SCREEN_UDP_PORT", "9002"))
+    udp_server = RemoteScreenUdpServer(_notify_udp_frame, host=udp_host, port=udp_port)
+    udp_server.start_background()
+    remote_access = RemoteAccessManager(udp_server=udp_server, udp_port=udp_server.port)
+    remote_access_ref.append(remote_access)
     runtime = build_runtime(
         handler=DbEventHandler(
             notifier=_notify_all,
@@ -112,10 +126,11 @@ def main() -> None:
     admin_server.start_background()
 
     log.info(
-        "Server Core lắng nghe Agent TCP %s:%s | Admin TCP :%s (tối đa %s Agent)",
+        "Server Core lắng nghe Agent TCP %s:%s | Admin TCP :%s | Screen UDP :%s (tối đa %s Agent)",
         runtime.config.host,
         runtime.config.port,
         admin_server.port,
+        udp_server.port,
         runtime.config.max_clients,
     )
     try:
@@ -126,6 +141,7 @@ def main() -> None:
         remote_access.stop()
         admin_server.stop()
         runtime.server.stop()
+        udp_server.stop()
 
 
 if __name__ == "__main__":

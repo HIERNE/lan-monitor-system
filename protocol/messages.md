@@ -166,13 +166,16 @@ json
 
 Chỉ dùng trong phiên Admin đã mở khi Agent được chủ máy cho phép. Thông điệp
 cần `client_id`, `session_id`, `kind` và `token` nếu Server bật AGENT_TOKEN.
-Các `kind` hợp lệ: `response`, `screen_frame`, `screen_error`,
+Các `kind` TCP hợp lệ: `response`, `screen_error`,
 `download_begin`, `download_chunk`, `download_end`, `session_closed`.
-Khung hình truyền JPEG base64, tối đa 58 KB cho trường frame; mục tiêu ảnh là
-1024x576, Agent tự giảm chất lượng và độ phân giải khi cần để vừa giới hạn
-thông điệp 64 KB. Dữ liệu file truyền theo chunk
-trong phiên đang hoạt động; không ghi payload vào log hoặc audit DB.
-Chỉ bật tính năng này khi TCP được bảo vệ bằng TLS.
+Ảnh màn hình truyền riêng qua UDP cổng 9002 (có thể cấu hình bằng
+`REMOTE_SCREEN_UDP_PORT`), không nằm trong JSON/TCP. Server cấp khóa ngẫu nhiên
+riêng cho mỗi phiên qua TLS TCP; mỗi datagram dùng AES-GCM, có session ID, số
+thứ tự frame/mảnh và kích thước đích. Datagrams tối đa 1200 byte; JPEG tối đa
+43,500 byte, frame không đầy đủ hoặc quá hạn sẽ bị bỏ. Agent nhắm mục tiêu
+1024x576 và giảm chất lượng/kích thước nếu cần. Điều khiển phiên và dữ liệu
+file vẫn đi qua TCP/TLS; không ghi payload vào log hoặc audit DB. Chỉ mở
+UDP 9002 trên mạng nội bộ tin cậy.
 
 3. Cách dùng trong code
 python
@@ -207,4 +210,4 @@ commands	các trường của command và command_result
 
 6. Hạn chế đã biết
 client_id theo MAC chỉ là định danh thử nghiệm (MAC có thể đổi hoặc bị giả mạo). Có thể nâng cấp sang UUID lưu bền vững mà không đổi giao thức.
-Agent TCP hỗ trợ TLS tùy chọn; triển khai thực tế nên bật TLS và cấu hình CA tin cậy ở Agent. Admin TCP luôn yêu cầu TLS.
+Agent TCP hỗ trợ TLS tùy chọn; remote access chỉ nên bật khi Agent TCP và Admin TCP dùng TLS. Admin TCP luôn yêu cầu TLS.

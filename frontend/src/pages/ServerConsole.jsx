@@ -638,12 +638,24 @@ export default function ServerConsole() {
             <div className="page-intro">
               <div>
                 <h2>Luồng tiếp nhận và xử lý dữ liệu</h2>
-                <p>Quan sát toàn bộ pipeline từ TCP Socket đến cập nhật Dashboard.</p>
+                <p>TCP/TLS xử lý điều khiển và telemetry; UDP truyền riêng các frame màn hình trực tiếp.</p>
               </div>
               <span className="live-refresh">
                 <i></i> ĐANG XỬ LÝ
               </span>
             </div>
+            <section className="transport-lanes" aria-label="Kênh truyền TCP và UDP">
+              <article className="transport-lane tcp">
+                <span className="transport-protocol">TCP / TLS</span>
+                <strong>Điều khiển và dữ liệu cần tin cậy</strong>
+                <p>Đăng nhập, lệnh, telemetry, trạng thái phiên và file · Agent :9000 · Admin :9001</p>
+              </article>
+              <article className="transport-lane udp">
+                <span className="transport-protocol">UDP · AES-GCM xác thực/mã hóa</span>
+                <strong>Hình ảnh màn hình thời gian thực</strong>
+                <p>JPEG chia datagram, ghép theo phiên/thứ tự frame · Server UDP :9002</p>
+              </article>
+            </section>
             <section className="pipeline-flow">
               {[
                 {

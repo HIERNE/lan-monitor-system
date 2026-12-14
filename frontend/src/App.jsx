@@ -131,9 +131,9 @@ function AppShell() {
               <div className="screen-content">
                 <div className="screen-wallpaper">
                   <Icon name="monitor" size={44} />
-                  <strong>Giám sát màn hình (Chế độ xem trước)</strong>
+                  <strong>Tổng quan thiết bị (bản xem trước)</strong>
                   <small>
-                    Thông số đồng bộ qua WebSocket; Agent/backend hiện chưa cung cấp luồng hình ảnh
+                    Đây là bản xem trước telemetry. Để xem hình ảnh trực tiếp, mở phiên tại mục Giám sát màn hình.
                   </small>
                   <div className="screen-live-metrics">
                     <span>CPU: {screenModalClient.cpu_usage ?? '—'}%</span>

@@ -8,7 +8,8 @@ const distDirectory = path.resolve(__dirname, '..', 'dist');
 const caCertificatePath = app.isPackaged
   ? path.join(process.resourcesPath, 'certs', 'ca.crt')
   : path.resolve(__dirname, '..', '..', 'certs', 'ca.crt');
-const MAX_ADMIN_MESSAGE_BYTES = 65_536;
+const MAX_ADMIN_REQUEST_BYTES = 65_536;
+const MAX_ADMIN_RESPONSE_BYTES = 1_048_576;
 
 let mainWindow = null;
 let serverHost = '127.0.0.1';
@@ -87,7 +88,7 @@ function connectTcp() {
     while ((idx = recvBuffer.indexOf(0x0a)) !== -1) {
       const lineBuffer = recvBuffer.subarray(0, idx);
       recvBuffer = recvBuffer.subarray(idx + 1);
-      if (lineBuffer.length > MAX_ADMIN_MESSAGE_BYTES) {
+      if (lineBuffer.length > MAX_ADMIN_RESPONSE_BYTES) {
         sock.destroy(new Error('Thông điệp Admin TCP vượt giới hạn'));
         return;
       }
@@ -95,7 +96,7 @@ function connectTcp() {
       if (!line) continue;
       handleIncomingLine(line);
     }
-    if (recvBuffer.length > MAX_ADMIN_MESSAGE_BYTES) {
+    if (recvBuffer.length > MAX_ADMIN_RESPONSE_BYTES) {
       sock.destroy(new Error('Bộ đệm Admin TCP vượt giới hạn'));
     }
   });
@@ -164,6 +165,12 @@ function sendRpc(action, params = {}) {
       params,
       token: sessionToken,
     });
+    if (Buffer.byteLength(payload, 'utf8') > MAX_ADMIN_REQUEST_BYTES) {
+      clearTimeout(timer);
+      pendingRequests.delete(id);
+      reject(new Error('Yêu cầu Admin TCP vượt giới hạn kích thước'));
+      return;
+    }
     tcpSocket.write(`${payload}\n`, 'utf8');
   });
 }

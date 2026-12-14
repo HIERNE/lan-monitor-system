@@ -8,8 +8,8 @@ Tài liệu hướng dẫn cài đặt từ **Server Core**, **Admin Desktop App
 
 | Thành phần | Giao thức | Cổng mặc định | Ghi chú |
 |---|---|---|---|
-| **Server Core** | TLS TCP Socket | `9000` (Agent), `9001` (Admin RPC) | Chạy `python -m backend.server.main` |
-| **FastAPI (tùy chọn)** | HTTP / WebSocket | `8000` | Chạy riêng nếu cần REST API hoặc WebSocket |
+| **Server Core** | TLS TCP + UDP | `9000` (Agent), `9001` (Admin RPC), `9002/UDP` (screen) | Chạy `python -m backend.server.main` |
+| **FastAPI (tùy chọn)** | HTTP / WebSocket + TCP + UDP | `8000` (API), `9000` (Agent), `9002/UDP` (screen) | Chế độ giao diện web |
 | **Admin Desktop (Electron)** | TLS TCP, JSON theo dòng | `9001` | Kết nối trực tiếp tới Admin RPC |
 | **Client Agent (Máy trạm)** | TCP Socket (JSON UTF-8, TLS) | `9000` | Kết nối trực tiếp tới Server |
 
@@ -57,6 +57,10 @@ DB_NAME=lan_monitor
 TCP_TLS_CERTFILE=C:\LanMonitor\certs\server.crt
 TCP_TLS_KEYFILE=C:\LanMonitor\certs\server.key
 
+# UDP riêng cho screen frame; chỉ cần mở firewall nếu bật remote screen
+REMOTE_SCREEN_UDP_HOST=0.0.0.0
+REMOTE_SCREEN_UDP_PORT=9002
+
 # CORS cho FastAPI (không dùng bởi Admin Desktop RPC)
 CORS_ORIGINS=http://127.0.0.1:4173,http://localhost:4173
 AUTH_COOKIE_SECURE=false
@@ -70,11 +74,23 @@ AUTH_COOKIE_SECURE=false
 ```bash
 python -m backend.server.main
 ```
-Lệnh này mở TCP `9000` cho Agent và TLS TCP `9001` cho Admin Desktop. Để chạy thêm REST API/WebSocket tùy chọn, dùng terminal khác:
+Lệnh này mở TLS TCP `9000` cho Agent, TLS TCP `9001` cho Admin Desktop và UDP `9002` cho screen frame. Remote screen cần mở thêm UDP `9002` trên firewall mạng LAN; đăng nhập, lệnh, telemetry và file vẫn qua TCP/TLS.
+
+Trên Windows Server thuộc mạng riêng, quản trị viên có thể cho phép riêng UDP `9002` từ LAN:
+```powershell
+New-NetFirewallRule -DisplayName "LAN Monitor Remote Screen UDP 9002" `
+    -Direction Inbound -Action Allow -Protocol UDP -LocalPort 9002 `
+    -RemoteAddress LocalSubnet -Profile Private
+```
+
+### Chế độ giao diện web (thay cho Server Core)
+
+Nếu dùng giao diện web qua REST API/WebSocket, chạy lệnh sau thay cho `python -m backend.server.main`:
 ```bash
 python -m uvicorn backend.api.main:app --host 0.0.0.0 --port 8000
 ```
-Không chạy API và Server Core cùng lúc nếu cả hai cùng cấu hình TCP Agent cổng `9000`.
+Chế độ này mở API `8000`, Agent TCP `9000` và screen UDP `9002`; không mở Admin TCP `9001`, nên không dùng thay cho Server Core khi chạy Electron Desktop. Không chạy đồng thời hai chế độ vì cả hai cùng chiếm cổng Agent TCP `9000`.
+
 Kiểm tra API khi đã bật:
 ```bash
 curl http://127.0.0.1:8000/api/health

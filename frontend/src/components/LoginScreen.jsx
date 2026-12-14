@@ -106,8 +106,9 @@ export default function LoginScreen({ onLogin, error, onRetry }) {
             type="button"
             className="text-button"
             onClick={() => setShowServerConfig((v) => !v)}
+            aria-expanded={showServerConfig}
           >
-            <Icon name="server" size={14} /> {showServerConfig ? 'Ẩn máy chủ TCP' : `Đổi máy chủ (${apiUrl})`}
+            <Icon name="server" size={14} /> {showServerConfig ? 'Ẩn cấu hình nâng cao' : 'Cấu hình máy chủ (nâng cao)'}
           </button>
           {onRetry && (
             <button type="button" className="text-button" onClick={onRetry}>

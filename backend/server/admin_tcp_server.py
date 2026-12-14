@@ -56,6 +56,7 @@ _REMOTE_POWER_COMMANDS = frozenset({"SHUTDOWN", "RESTART"})
 LOGIN_LIMIT = 8
 LOGIN_WINDOW_SECONDS = 900
 MAX_ADMIN_MESSAGE_BYTES = 65_536
+MAX_ADMIN_RESPONSE_BYTES = 1_048_576
 
 
 class RpcError(Exception):
@@ -90,6 +91,9 @@ class _AdminClientConn:
 
     def send(self, payload: dict[str, Any]) -> bool:
         data = _dump_line(payload)
+        if len(data) > MAX_ADMIN_RESPONSE_BYTES:
+            log.warning("bỏ thông điệp Admin TCP vượt giới hạn (%s bytes)", len(data))
+            return False
         with self.send_lock:
             try:
                 self.sock.sendall(data)
@@ -259,7 +263,15 @@ class AdminTcpServer:
             if not isinstance(params, dict):
                 raise RpcError("params phải là JSON object", 400)
             result = self._dispatch(conn, action, params, token)
-            conn.send({"id": req_id, "ok": True, "data": result})
+            response = {"id": req_id, "ok": True, "data": result}
+            if len(_dump_line(response)) > MAX_ADMIN_RESPONSE_BYTES:
+                response = {
+                    "id": req_id,
+                    "ok": False,
+                    "status": 413,
+                    "error": "Kết quả RPC vượt giới hạn kích thước 1 MiB",
+                }
+            conn.send(response)
         except RpcError as exc:
             conn.send({"id": req_id, "ok": False, "status": exc.status, "error": exc.message})
         except mysql.connector.Error as exc:

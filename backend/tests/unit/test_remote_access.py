@@ -2,6 +2,7 @@ import base64
 import io
 import tempfile
 import unittest
+import uuid
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from backend.api.routes.remote_access import (
     schedule_power_action,
 )
 from backend.agent.remote_access import AgentRemoteAccess, RemoteAccessError
-from backend.models import message as protocol
+from backend.models.remote_screen_udp import MAX_FRAME_BYTES
 from backend.services.remote_access import RemoteAccessManager, _PendingRequest, _Session
 
 
@@ -39,6 +40,7 @@ class TestAgentRemoteAccess(unittest.TestCase):
         self.outside = Path(self.temp.name) / "outside.txt"
         self.outside.write_text("outside", encoding="utf-8")
         self.client = FakeTcpClient()
+        self.client.host = "127.0.0.1"
         self.remote = AgentRemoteAccess(
             self.client,
             "agent-01",
@@ -78,12 +80,11 @@ class TestAgentRemoteAccess(unittest.TestCase):
         with self.assertRaises(RemoteAccessError):
             self.remote._preview_file({"root_index": 0, "path": "page.html"})
 
-    def test_screen_frame_is_small_jpeg_base64(self):
+    def test_screen_capture_is_bounded_jpeg(self):
         with patch("backend.agent.remote_access.ImageGrab.grab", return_value=Image.new("RGB", (20, 20))):
             frame = self.remote._capture_frame()
-        image_bytes = base64.b64decode(frame)
-        self.assertTrue(image_bytes.startswith(b"\xff\xd8"))
-        self.assertLessEqual(len(frame), protocol.MAX_REMOTE_FRAME_BASE64_BYTES)
+        self.assertTrue(frame.startswith(b"\xff\xd8"))
+        self.assertLessEqual(len(frame), MAX_FRAME_BYTES)
 
     def test_dashboard_frame_preserves_1k_resolution(self):
         screen = Image.new("RGB", (1920, 1080), "#e8edf2")
@@ -95,26 +96,15 @@ class TestAgentRemoteAccess(unittest.TestCase):
         with patch("backend.agent.remote_access.ImageGrab.grab", return_value=screen):
             frame = self.remote._capture_frame()
 
-        with Image.open(io.BytesIO(base64.b64decode(frame))) as captured:
+        with Image.open(io.BytesIO(frame)) as captured:
             self.assertEqual(captured.size, (1024, 576))
-        self.assertLessEqual(len(frame), protocol.MAX_REMOTE_FRAME_BASE64_BYTES)
+        self.assertLessEqual(len(frame), MAX_FRAME_BYTES)
 
-    def test_screen_frame_shrinks_high_entropy_screens_to_fit_transport_limit(self):
+    def test_screen_frame_shrinks_high_entropy_screens_to_fit_udp_limit(self):
         screen = Image.effect_noise((1920, 1080), 100).convert("RGB")
         with patch("backend.agent.remote_access.ImageGrab.grab", return_value=screen):
             frame = self.remote._capture_frame()
-        self.assertLessEqual(len(frame), protocol.MAX_REMOTE_FRAME_BASE64_BYTES)
-        packet = protocol.encode_message({
-            "type": "remote_access",
-            "data": {
-                "kind": "screen_frame",
-                "session_id": "session-01",
-                "frame": frame,
-                "client_id": "agent-01",
-                "token": "x" * 64,
-            },
-        })
-        self.assertLessEqual(len(packet), protocol.MAX_MESSAGE_BYTES)
+        self.assertLessEqual(len(frame), MAX_FRAME_BYTES)
 
     def test_screen_error_reports_the_capture_failure(self):
         stop_event = Mock()
@@ -122,6 +112,8 @@ class TestAgentRemoteAccess(unittest.TestCase):
         stop_event.wait.return_value = True
         self.remote._stop_event = stop_event
         self.remote._screen_enabled = True
+        self.remote._udp_port = 9002
+        self.remote._udp_key = b"k" * 32
         with (
             patch.object(
                 self.remote,
@@ -137,6 +129,46 @@ class TestAgentRemoteAccess(unittest.TestCase):
             if message["data"]["kind"] == "screen_error"
         )
         self.assertEqual(error["detail"], "Khung hình vượt giới hạn truyền tải")
+
+    def test_screen_loop_sends_capture_as_udp_datagrams(self):
+        self.remote._session_id = str(uuid.uuid4())
+        self.remote._expires_at = float("inf")
+        self.remote._screen_enabled = True
+        self.remote._udp_port = 9002
+        self.remote._udp_key = b"k" * 32
+        stop_event = Mock()
+        stop_event.is_set.return_value = False
+        stop_event.wait.return_value = True
+        self.remote._stop_event = stop_event
+        udp_socket = Mock()
+        with (
+            patch("backend.agent.remote_access.socket.socket", return_value=udp_socket),
+            patch.object(self.remote, "_capture_frame", return_value=b"jpeg"),
+            patch("backend.agent.remote_access.build_frame_packets", return_value=[b"datagram"]),
+            patch.object(self.remote, "_stop"),
+        ):
+            self.remote._screen_loop(self.remote._session_id)
+        udp_socket.sendto.assert_called_once_with(b"datagram", (self.remote.client.host, 9002))
+        udp_socket.close.assert_called_once()
+
+    def test_start_command_installs_session_udp_key_and_port(self):
+        self.remote._session_id = None
+        key = b"session-key" * 2 + b"x" * 10
+        self.assertEqual(len(key), 32)
+        parameter = {
+            "action": "start",
+            "request_id": "request-udp",
+            "session_id": str(uuid.uuid4()),
+            "duration_seconds": 60,
+            "udp_port": 9002,
+            "udp_key": base64.urlsafe_b64encode(key).rstrip(b"=").decode("ascii"),
+        }
+        with patch("backend.agent.remote_access.threading.Thread") as thread_class:
+            status, _, _ = self.remote.handle_command(parameter)
+        self.assertEqual(status, "SUCCESS")
+        self.assertEqual(self.remote._udp_key, key)
+        self.assertEqual(self.remote._udp_port, 9002)
+        thread_class.return_value.start.assert_called_once()
 
     def test_unconsented_agent_refuses_remote_session(self):
         agent = AgentRemoteAccess(

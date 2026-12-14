@@ -29,7 +29,7 @@ Sau đó chạy:
 bash
 python -m uvicorn backend.api.main:app --host 0.0.0.0 --port 8000
 
-Lệnh này khởi động API và TCP Server cổng 9000 cùng DbEventHandler để lưu client/metrics vào MySQL. Không chạy đồng thời với `python -m backend.server.main` vì hai tiến trình cùng chiếm cổng TCP 9000. Agent trong LAN kết nối bằng IP LAN của máy chạy server, không dùng `0.0.0.0`; hãy dùng nhất quán cùng địa chỉ server để tránh chọn MAC/client_id khác khi đổi tuyến mạng. `METRICS_DB_INTERVAL_SEC` giới hạn tần suất cập nhật metrics trong MySQL theo từng Agent (mặc định 60 giây; `0` để tắt). Admin Desktop dùng `backend.server.main` để kết nối tới Admin TCP cổng 9001.
+Lệnh này khởi động API, TCP Server cổng 9000, UDP screen listener cổng 9002 và DbEventHandler để lưu client/metrics vào MySQL. Không chạy đồng thời với `python -m backend.server.main` vì hai tiến trình cùng chiếm cổng TCP 9000. Agent trong LAN kết nối bằng IP LAN của máy chạy server, không dùng `0.0.0.0`; hãy dùng nhất quán cùng địa chỉ server để tránh chọn MAC/client_id khác khi đổi tuyến mạng. `METRICS_DB_INTERVAL_SEC` giới hạn tần suất cập nhật metrics trong MySQL theo từng Agent (mặc định 60 giây; `0` để tắt). Admin Desktop dùng `backend.server.main` để kết nối tới Admin TCP cổng 9001; chế độ FastAPI dùng giao diện web, không mở Admin TCP cổng 9001.
 
 Chạy giao diện React
 
@@ -77,7 +77,7 @@ Remote access (màn hình chỉ đọc và file allowlist)
 
 Tính năng này chỉ dành cho Admin và mặc định **tắt trên Agent**. Trên máy Agent, chủ máy phải đặt `AGENT_REMOTE_ACCESS_ENABLED=true`, khai báo các thư mục được đồng ý chia sẻ trong `AGENT_FILE_ROOTS` (dùng dấu `;` trên Windows), rồi khởi động lại Agent và chấp thuận hộp thoại. Nếu không khai báo thư mục, có thể xem màn hình nhưng không duyệt/tải file. Khi có phiên, khay hệ thống hiển thị “ĐANG ĐƯỢC ADMIN GIÁM SÁT” và có mục dừng phiên. Chế độ hiện tại không điều khiển chuột/bàn phím. Admin có thể lên lịch tắt máy/khởi động lại cho đúng Agent đang chọn và Online từ trang Tổng quan hoặc trong phiên giám sát. Agent Windows chờ 20 giây; trên macOS lệnh dùng System Events và có thể cần quyền Automation tại máy. Duyệt/tải file chỉ nằm trong thư mục allowlist; chỉ preview TXT/MD/CSV/JSON/LOG tối đa 8 KiB và tải tệp tối đa 5 MiB. Hệ thống ghi metadata phiên/thao tác vào `remote_sessions` và `remote_audit_events`, không ghi nội dung tệp hay khung hình.
 
-Remote access truyền màn hình và file nên **không chạy qua TCP/HTTP không mã hóa**. Dùng certificate TLS hợp lệ cho IP/DNS của Server (SAN phải khớp địa chỉ Agent dùng), cấu hình Server `.env`:
+Remote access truyền màn hình và file nên **không chạy qua TCP/HTTP không mã hóa**. Screen frame dùng UDP `9002`, mã hóa/xác thực AES-GCM bằng khóa phiên được cấp qua TLS TCP; control, telemetry và file vẫn dùng TCP/TLS. Mở UDP `9002` chỉ trên mạng nội bộ tin cậy. Dùng certificate TLS hợp lệ cho IP/DNS của Server (SAN phải khớp địa chỉ Agent dùng), cấu hình Server `.env`:
 
 ```dotenv
 AGENT_TOKEN=<chuoi-bi-mat-ngau-nhien-dung-chung>

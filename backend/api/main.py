@@ -28,6 +28,7 @@ from backend.auth.security import token_digest
 from backend.database import db_connection
 from backend.repositories.client_repository import ClientRepository
 from backend.server.main import PROJECT_ROOT, build_runtime, load_env_file
+from backend.server.remote_screen_udp import RemoteScreenUdpServer
 from backend.services.monitoring_service import DbEventHandler
 from backend.services.remote_access import RemoteAccessManager
 
@@ -57,17 +58,30 @@ async def lifespan(app: FastAPI):
             remote_access=remote_access_manager,
         )
     )
+    udp_host = os.environ.get("REMOTE_SCREEN_UDP_HOST", "0.0.0.0").strip() or "0.0.0.0"
+    udp_port = int(os.environ.get("REMOTE_SCREEN_UDP_PORT", "9002"))
+    udp_server = RemoteScreenUdpServer(
+        remote_access_manager.handle_udp_frame,
+        host=udp_host,
+        port=udp_port,
+    )
+    udp_server.start_background()
+    remote_access_manager.udp_server = udp_server
+    remote_access_manager.udp_port = udp_server.port
     remote_access_manager.bind(runtime.connections, ws_manager.notify_user_threadsafe)
     remote_access_manager.start_expiry_worker()
     runtime.server.start_background()
     app.state.runtime = runtime
     app.state.remote_access = remote_access_manager
+    app.state.remote_screen_udp_server = udp_server
     log.info("TCP Server lắng nghe cổng %s", runtime.server.bound_port)
+    log.info("Remote screen UDP lắng nghe cổng %s", udp_server.port)
     try:
         yield
     finally:
         remote_access_manager.stop()
         runtime.server.stop()
+        udp_server.stop()
         shutdown_logging()
 
 

@@ -6,6 +6,7 @@ import base64
 import io
 import logging
 import os
+import socket
 import threading
 import time
 from pathlib import Path, PurePosixPath
@@ -13,7 +14,7 @@ from typing import Callable
 
 from PIL import Image, ImageGrab
 
-from backend.models.message import MAX_REMOTE_FRAME_BASE64_BYTES
+from backend.models.remote_screen_udp import MAX_FRAME_BYTES, build_frame_packets
 from backend.agent.tcp_client import TcpClient
 
 log = logging.getLogger(__name__)
@@ -53,6 +54,9 @@ class AgentRemoteAccess:
         self._session_id: str | None = None
         self._expires_at = 0.0
         self._screen_enabled = False
+        self._udp_port: int | None = None
+        self._udp_key: bytes | None = None
+        self._frame_sequence = 0
         self._stop_event = threading.Event()
         self._screen_thread: threading.Thread | None = None
 
@@ -115,12 +119,35 @@ class AgentRemoteAccess:
         duration = parameter.get("duration_seconds")
         if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= MAX_SESSION_SECONDS:
             raise RemoteAccessError("Thời lượng phiên không hợp lệ")
+        udp_port = parameter.get("udp_port")
+        encoded_key = parameter.get("udp_key")
+        if (
+            isinstance(udp_port, bool)
+            or not isinstance(udp_port, int)
+            or not 1 <= udp_port <= 65535
+            or not isinstance(encoded_key, str)
+            or len(encoded_key) > 128
+        ):
+            raise RemoteAccessError("Cấu hình UDP cho phiên không hợp lệ")
+        try:
+            udp_key = base64.b64decode(
+                encoded_key + "=" * (-len(encoded_key) % 4),
+                altchars=b"-_",
+                validate=True,
+            )
+        except (ValueError, base64.binascii.Error) as exc:
+            raise RemoteAccessError("Khóa UDP cho phiên không hợp lệ") from exc
+        if len(udp_key) != 32:
+            raise RemoteAccessError("Khóa UDP cho phiên không hợp lệ")
         with self._lock:
             if self._session_id and self._expires_at > time.monotonic():
                 raise RemoteAccessError("Agent đang có phiên remote access khác")
             self._session_id = session_id
             self._expires_at = time.monotonic() + duration
             self._screen_enabled = True
+            self._udp_port = udp_port
+            self._udp_key = udp_key
+            self._frame_sequence = 0
             self._stop_event.clear()
         if self.set_tray_session:
             self.set_tray_session(True, session_id)
@@ -136,42 +163,54 @@ class AgentRemoteAccess:
         self._screen_thread.start()
 
     def _screen_loop(self, session_id: str) -> None:
-        while not self._stop_event.is_set():
-            with self._lock:
-                if self._session_id != session_id or self._expires_at <= time.monotonic():
+        udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            while not self._stop_event.is_set():
+                with self._lock:
+                    if self._session_id != session_id or self._expires_at <= time.monotonic():
+                        break
+                    screen_enabled = self._screen_enabled
+                    udp_port = self._udp_port
+                    udp_key = self._udp_key
+                if screen_enabled:
+                    try:
+                        if udp_port is None or udp_key is None:
+                            raise RemoteAccessError("UDP phiên remote chưa được khởi tạo")
+                        frame = self._capture_frame()
+                        self._frame_sequence += 1
+                        packets = build_frame_packets(
+                            session_id,
+                            self._frame_sequence,
+                            frame,
+                            udp_key,
+                        )
+                        for packet in packets:
+                            udp_socket.sendto(packet, (self.client.host, udp_port))
+                    except Exception as exc:
+                        log.warning("Không thể truyền màn hình qua UDP: %s", exc)
+                        detail = str(exc).strip() or "Không thể chụp màn hình trên Agent"
+                        self._send({
+                            "kind": "screen_error",
+                            "session_id": session_id,
+                            "detail": detail[:300],
+                        })
+                if self._stop_event.wait(1.0):
                     break
-                screen_enabled = self._screen_enabled
-            if screen_enabled:
-                try:
-                    frame = self._capture_frame()
-                    self._send({
-                        "kind": "screen_frame",
-                        "session_id": session_id,
-                        "frame": frame,
-                    })
-                except Exception as exc:
-                    log.warning("Không thể chụp màn hình cho phiên remote: %s", exc)
-                    detail = str(exc).strip() or "Không thể chụp màn hình trên Agent"
-                    self._send({
-                        "kind": "screen_error",
-                        "session_id": session_id,
-                        "detail": detail[:300],
-                    })
-            if self._stop_event.wait(1.0):
-                break
-        self._stop(session_id, "expired")
+        finally:
+            udp_socket.close()
+            self._stop(session_id, "expired")
 
     @staticmethod
-    def _capture_frame() -> str:
+    def _capture_frame() -> bytes:
         image = ImageGrab.grab().convert("RGB")
         image.thumbnail(MAX_FRAME_DIMENSIONS, Image.Resampling.LANCZOS)
         while True:
             for quality in FRAME_QUALITIES:
                 output = io.BytesIO()
                 image.save(output, format="JPEG", quality=quality, optimize=True)
-                encoded = base64.b64encode(output.getvalue()).decode("ascii")
-                if len(encoded) <= MAX_REMOTE_FRAME_BASE64_BYTES:
-                    return encoded
+                frame = output.getvalue()
+                if len(frame) <= MAX_FRAME_BYTES:
+                    return frame
 
             longest_edge = max(image.size)
             if longest_edge <= MIN_FRAME_LONG_EDGE:
@@ -191,6 +230,8 @@ class AgentRemoteAccess:
             self._session_id = None
             self._expires_at = 0.0
             self._screen_enabled = False
+            self._udp_port = None
+            self._udp_key = None
             self._stop_event.set()
         if self.set_tray_session:
             self.set_tray_session(False, "")

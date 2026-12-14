@@ -938,6 +938,13 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .server-shell .mono { color: #6d849b; }
 .latency-ok { color: #3cc796; }
 .latency-warn { color: #e4a444; }
+.transport-lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+.transport-lane { padding: 16px 18px; background: #0e1929; border: 1px solid #ffffff0d; border-left: 3px solid #3caec4; border-radius: 12px; }
+.transport-lane.udp { border-left-color: #b485ed; }
+.transport-protocol { display: inline-block; margin-bottom: 8px; color: #65c5d2; font: 700 10px ui-monospace,monospace; letter-spacing: .06em; }
+.transport-lane.udp .transport-protocol { color: #c3a0f1; }
+.transport-lane strong { display: block; color: #d7e2ee; font-size: 13px; }
+.transport-lane p { margin: 6px 0 0; color: #71859b; font-size: 11px; line-height: 1.5; }
 .pipeline-flow { display: grid; grid-template-columns: repeat(5,1fr); gap: 12px; margin-bottom: 16px; }
 .pipeline-flow article { min-height: 175px; padding: 18px; background: #0e1929; border: 1px solid #ffffff0d; border-radius: 12px; position: relative; }
 .pipeline-flow article:not(:last-child):after { content:""; position:absolute; width:15px; right:-15px; top:50%; border-top:1px dashed #2b6575; }
@@ -997,6 +1004,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .server-topbar { padding: 0 18px; gap: 12px; justify-content: flex-start; }
   .server-heading { flex: 1; }
   .server-content { padding: 18px; }
+  .transport-lanes { grid-template-columns: 1fr; }
   .pipeline-flow { grid-template-columns: 1fr 1fr; }
   .pipeline-flow article:not(:last-child):after { display: none; }
   .server-settings-grid { grid-template-columns: 1fr; }
@@ -1005,6 +1013,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .server-heading h1 { font-size: 16px; }
   .server-clock, .server-topbar .icon-button { display: none; }
   .server-content { padding: 12px; }
+  .transport-lanes { gap: 8px; }
+  .transport-lane { padding: 14px; }
   .server-hero { align-items: flex-start; flex-direction: column; padding: 20px; }
   .server-hero h2 { font-size: 17px; }
   .server-hero-actions { width: 100%; flex-direction: column; }

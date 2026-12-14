@@ -41,6 +41,9 @@ CMD_SHUTDOWN = "SHUTDOWN"
 CMD_RESTART = "RESTART"
 CMD_SCREEN = "SCREEN"
 CMD_GET_CONFIG = "GET_CONFIG"    # MOD-1.6.7 gửi cấu hình thiết bị
+CMD_LIST_PROCESSES = "LIST_PROCESSES"
+CMD_TERMINATE_PROCESS = "TERMINATE_PROCESS"
+CMD_TERMINATE_PROCESS_GROUP = "TERMINATE_PROCESS_GROUP"
 CMD_REMOTE_ACCESS = "REMOTE_ACCESS"
 COMMAND_TYPES = (
     CMD_PING_TEST,
@@ -48,6 +51,9 @@ COMMAND_TYPES = (
     CMD_RESTART,
     CMD_SCREEN,
     CMD_GET_CONFIG,
+    CMD_LIST_PROCESSES,
+    CMD_TERMINATE_PROCESS,
+    CMD_TERMINATE_PROCESS_GROUP,
     CMD_REMOTE_ACCESS,
 )
 
@@ -217,14 +223,12 @@ def validate_message(message: Any) -> dict:
             raise ProtocolError(f"command_result: status không hợp lệ: {data['status']!r}")
     elif msg_type == MSG_REMOTE_ACCESS:
         if data["kind"] not in {
-            "response", "screen_frame", "screen_error", "download_begin",
+            "response", "screen_error", "download_begin",
             "download_chunk", "download_end", "session_closed",
         }:
             raise ProtocolError("remote_access: kind không hợp lệ")
         if len(data["session_id"]) > 64:
             raise ProtocolError("remote_access: session_id quá dài")
-        if data.get("frame") is not None and len(data["frame"]) > 48_000:
-            raise ProtocolError("remote_access: frame vượt giới hạn")
         if data.get("content") is not None and len(data["content"]) > 42_000:
             raise ProtocolError("remote_access: content vượt giới hạn")
         if data.get("payload") is not None and len(json.dumps(data["payload"], ensure_ascii=False)) > 60_000:

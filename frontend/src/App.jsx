@@ -10,6 +10,7 @@ import ClientDetail from './pages/ClientDetail';
 import ScreenMonitor from './pages/ScreenMonitor';
 import CommandHistory from './pages/CommandHistory';
 import Settings from './pages/Settings';
+import ServerConsole from './pages/ServerConsole';
 import {
   COMMAND_TYPES,
   STATUS_ONLINE,
@@ -41,6 +42,22 @@ function AppShell() {
         <ClientAgentView />
         {notice && (
           <div className={`toast ${notice.startsWith('Lỗi') ? 'error' : ''}`}>
+            <span>
+              <Icon name={notice.startsWith('Lỗi') ? 'x' : 'check'} size={14} />
+            </span>
+            {notice}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (activePage === 'serverConsole') {
+    return (
+      <>
+        <ServerConsole />
+        {notice && (
+          <div className={`toast server-toast ${notice.startsWith('Lỗi') ? 'error' : ''}`}>
             <span>
               <Icon name={notice.startsWith('Lỗi') ? 'x' : 'check'} size={14} />
             </span>
@@ -114,9 +131,9 @@ function AppShell() {
               <div className="screen-content">
                 <div className="screen-wallpaper">
                   <Icon name="monitor" size={44} />
-                  <strong>Giám sát màn hình (Chế độ xem trước)</strong>
+                  <strong>Tổng quan thiết bị (bản xem trước)</strong>
                   <small>
-                    Thông số đồng bộ qua WebSocket; Agent/backend hiện chưa cung cấp luồng hình ảnh
+                    Đây là bản xem trước telemetry. Để xem hình ảnh trực tiếp, mở phiên tại mục Giám sát màn hình.
                   </small>
                   <div className="screen-live-metrics">
                     <span>CPU: {screenModalClient.cpu_usage ?? '—'}%</span>

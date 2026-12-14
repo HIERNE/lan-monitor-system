@@ -5,14 +5,18 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import secrets
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from backend.database.db_connection import query_one, transaction
+from backend.models.remote_screen_udp import MAX_FRAME_BYTES
 from backend.server.connection_manager import ClientUnavailable, ConnectionManager
+from backend.server.remote_screen_udp import RemoteScreenUdpServer
 
 log = logging.getLogger(__name__)
 MAX_SESSION_SECONDS = 15 * 60
@@ -30,6 +34,8 @@ class _Session:
     user_id: int
     client_id: str
     expires_at: datetime
+    udp_key: bytes = field(default_factory=lambda: secrets.token_bytes(32))
+    peer_ip: str = ""
 
 
 @dataclass
@@ -45,8 +51,14 @@ class _PendingRequest:
 
 
 class RemoteAccessManager:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        udp_server: RemoteScreenUdpServer | None = None,
+        udp_port: int = 9002,
+    ) -> None:
         self.connections: ConnectionManager | None = None
+        self.udp_server = udp_server
+        self.udp_port = udp_port
         self.notify_user: Callable[[int, str, dict], None] | None = None
         self._lock = threading.RLock()
         self._sessions: dict[str, _Session] = {}
@@ -113,10 +125,21 @@ class RemoteAccessManager:
     def start_session(self, *, user_id: int, client_id: str) -> dict:
         if self.connections is None:
             raise RemoteAccessError("Remote access chưa được khởi tạo")
+        if self.udp_server is None:
+            raise RemoteAccessError("UDP screen server chưa được khởi tạo")
+        client_connection = self.connections.get_by_client(client_id)
+        if client_connection is None:
+            raise RemoteAccessError("Agent ngoại tuyến")
         session_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=MAX_SESSION_SECONDS)
-        session = _Session(session_id, user_id, client_id, expires_at)
+        session = _Session(
+            session_id,
+            user_id,
+            client_id,
+            expires_at,
+            peer_ip=client_connection.peer_ip,
+        )
         with self._lock:
             if any(item.client_id == client_id for item in self._sessions.values()):
                 raise RemoteAccessError("Agent đã có phiên remote access đang hoạt động")
@@ -131,11 +154,22 @@ class RemoteAccessManager:
                 )
             self._sessions[session_id] = session
         try:
+            self.udp_server.register_session(
+                session_id,
+                client_id,
+                session.peer_ip,
+                session.udp_key,
+                time.monotonic() + MAX_SESSION_SECONDS,
+            )
             self._audit(session, "session_start", None, "pending")
             result = self._request(
                 session,
                 "start",
-                {"duration_seconds": MAX_SESSION_SECONDS},
+                {
+                    "duration_seconds": MAX_SESSION_SECONDS,
+                    "udp_port": self.udp_port,
+                    "udp_key": base64.urlsafe_b64encode(session.udp_key).rstrip(b"=").decode("ascii"),
+                },
                 timeout=15,
             )
             with transaction() as cur:
@@ -250,19 +284,6 @@ class RemoteAccessManager:
             return
 
         kind = data.get("kind")
-        if kind == "screen_frame":
-            if isinstance(data.get("frame"), str) and self.notify_user:
-                self.notify_user(
-                    session.user_id,
-                    "remote_screen_frame",
-                    {
-                        "session_id": session.session_id,
-                        "client_id": session.client_id,
-                        "frame": data["frame"],
-                        "captured_at": datetime.now(timezone.utc).isoformat(),
-                    },
-                )
-            return
         if kind == "screen_error":
             self._notify(
                 session,
@@ -392,6 +413,24 @@ class RemoteAccessManager:
             with self._lock:
                 self._pending.pop(request_id, None)
 
+    def handle_udp_frame(self, session_id: str, client_id: str, frame: bytes) -> None:
+        if len(frame) > MAX_FRAME_BYTES:
+            return
+        with self._lock:
+            session = self._sessions.get(session_id)
+        if session is None or session.client_id != client_id or self.notify_user is None:
+            return
+        self.notify_user(
+            session.user_id,
+            "remote_screen_frame",
+            {
+                "session_id": session.session_id,
+                "client_id": session.client_id,
+                "frame": base64.b64encode(frame).decode("ascii"),
+                "captured_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+
     def _audit(
         self,
         session: _Session,
@@ -443,6 +482,8 @@ class RemoteAccessManager:
         with self._lock:
             if self._sessions.pop(session.session_id, None) is None:
                 return
+        if self.udp_server is not None:
+            self.udp_server.unregister_session(session.session_id)
         with transaction() as cur:
             cur.execute(
                 """

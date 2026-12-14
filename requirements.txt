@@ -1,5 +1,6 @@
 # Core dependencies
 psutil>=5.9.0
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
 python-dotenv>=1.0.0
 
 # Agent System Tray & GUI
@@ -11,3 +12,4 @@ fastapi>=0.100.0
 uvicorn[standard]>=0.22.0
 mysql-connector-python>=8.0.30
 pydantic>=2.0.0
+cryptography>=41.0

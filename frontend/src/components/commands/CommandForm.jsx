@@ -23,7 +23,7 @@ export default function CommandForm({ client, onSendCommand }) {
     type === COMMAND_TYPES.RESTART || type === COMMAND_TYPES.SHUTDOWN;
   const canRunCommand = (meta) =>
     Boolean(meta && (meta.midtermAllowed || (isAdmin && isPowerAction(meta.type))));
-  const powerActionDelay = pendingConfirm === COMMAND_TYPES.RESTART ? 20 : 60;
+  const powerActionDelay = 20;
   const isOffline = client.status !== STATUS_ONLINE;
   const latestCmd = commands.find((c) => c.client_id === client.client_id);
 

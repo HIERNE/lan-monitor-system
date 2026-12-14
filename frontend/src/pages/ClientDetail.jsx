@@ -3,6 +3,7 @@ import { Icon } from '../components/Icons';
 import ClientStatus from '../components/clients/ClientStatus';
 import ResourceChart from '../components/dashboard/ResourceChart';
 import CommandForm from '../components/commands/CommandForm';
+import ProcessManager from '../components/commands/ProcessManager';
 import { useApp } from '../context/AppContext';
 import {
   STATUS_ONLINE,
@@ -26,6 +27,8 @@ export default function ClientDetail() {
     commands,
     setActivePage,
     executeCommand,
+    user,
+    csrfToken,
   } = useApp();
 
   const client = selectedClient || clients[0];
@@ -177,6 +180,7 @@ export default function ClientDetail() {
 
         <ResourceChart samples={samples} hostname={client.hostname} />
         <CommandForm client={client} onSendCommand={executeCommand} />
+        {user?.role === 'admin' && <ProcessManager client={client} csrfToken={csrfToken} />}
 
         {/* Lịch sử lệnh gần nhất của riêng client này */}
         <section className="panel device-table-panel">

@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 
+
 INBOUND_TYPES = frozenset({"monitor", "heartbeat", "command_result", "remote_access"})
 COMMAND_RESULT_STATUS = frozenset({"SUCCESS", "FAILED"})
 REMOTE_ACCESS_KINDS = frozenset({
     "response",
-    "screen_frame",
     "screen_error",
     "download_begin",
     "download_chunk",
@@ -187,12 +187,6 @@ def _validate_data(message_type: str, data: dict) -> ParseError | None:
                 return ParseError("invalid_field", "response payload phải là object")
             if not data["ok"] and not isinstance(data.get("error", ""), str):
                 return ParseError("invalid_field", "response error phải là chuỗi")
-        if "frame" in data and (
-            not isinstance(data["frame"], str) or len(data["frame"]) > 48_000
-        ):
-            return ParseError("invalid_field", "frame vượt giới hạn")
-        if kind == "screen_frame" and not isinstance(data.get("frame"), str):
-            return ParseError("invalid_field", "screen_frame cần frame")
         if "content" in data and (
             not isinstance(data["content"], str) or len(data["content"]) > 42_000
         ):

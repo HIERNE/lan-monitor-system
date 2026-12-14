@@ -117,8 +117,8 @@ class ParseMessageTests(unittest.TestCase):
             "data": {
                 "client_id": "agent-pc-01",
                 "session_id": "session-01",
-                "kind": "screen_frame",
-                "frame": "aGVsbG8=",
+                "kind": "screen_error",
+                "detail": "capture unavailable",
                 "token": "shared-secret",
             },
         }

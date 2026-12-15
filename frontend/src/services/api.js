@@ -116,7 +116,7 @@ export function formatBytes(bytes) {
   if (value === null) return "—";
   if (value === 0) return "0 B";
   if (value < 0) return "—";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   const idx = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
   const amount = value / 1024 ** idx;
   return `${amount >= 100 ? amount.toFixed(0) : amount.toFixed(1)} ${units[idx]}`;

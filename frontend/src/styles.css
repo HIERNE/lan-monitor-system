@@ -477,6 +477,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   background: #0b1120; overflow: hidden;
 }
 .remote-live-view img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.remote-live-view.native-zoom { place-items: start; overflow: auto; }
+.remote-live-view.native-zoom img,
+.remote-access-modal.screen-expanded .remote-live-view.native-zoom img {
+  max-width: none; max-height: none; width: auto; height: auto;
+}
 .remote-frame-empty { display: grid; justify-items: center; gap: 10px; color: #d3dae7; text-align: center; padding: 24px; }
 .remote-frame-empty small { color: #9ca8ba; font-size: 11px; }
 .remote-file-panel { display: flex; min-height: 0; flex-direction: column; border-left: 1px solid #e8ebf0; }
@@ -967,6 +972,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .queue-status.processing { color: #5ca2ed; }
 .queue-status.waiting { color: #dfa142; }
 .queue-status.completed { color: #38c494; }
+.queue-status.failed { color: #f87171; }
 .server-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
 .server-settings-card { padding: 19px; }
 .server-settings-card .settings-title { border-color: #ffffff0c; }

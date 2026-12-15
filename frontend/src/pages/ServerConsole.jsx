@@ -98,9 +98,20 @@ export default function ServerConsole() {
   );
 
   const completedCommands = useMemo(
-    () => commands.filter((c) => String(c.status).toUpperCase() === 'COMPLETED'),
+    () => commands.filter((c) => ['SUCCESS', 'COMPLETED'].includes(String(c.status).toUpperCase())),
     [commands]
   );
+
+  const failedCommands = useMemo(
+    () => commands.filter((c) => ['FAILED', 'ERROR', 'REJECTED', 'TIMEOUT'].includes(String(c.status).toUpperCase())),
+    [commands]
+  );
+
+  const hostById = useMemo(() => {
+    const map = {};
+    for (const c of clients) map[c.client_id] = c.hostname;
+    return map;
+  }, [clients]);
 
   const avgCpu = useMemo(() => {
     if (!onlineClients.length) return 0;
@@ -163,8 +174,9 @@ export default function ServerConsole() {
 
   const commandTone = (status) => {
     const s = String(status).toUpperCase();
-    if (s === 'COMPLETED') return { tone: 'completed', label: 'Đã hoàn tất' };
-    if (s === 'FAILED' || s === 'ERROR') return { tone: 'waiting', label: 'Thất bại' };
+    if (s === 'SUCCESS' || s === 'COMPLETED') return { tone: 'completed', label: 'Đã hoàn tất' };
+    if (s === 'TIMEOUT') return { tone: 'failed', label: 'Hết thời gian' };
+    if (s === 'FAILED' || s === 'ERROR' || s === 'REJECTED') return { tone: 'failed', label: 'Thất bại' };
     if (s === 'SENT' || s === 'RUNNING') return { tone: 'processing', label: 'Đang thực thi' };
     return { tone: 'waiting', label: 'Chờ phản hồi' };
   };
@@ -764,10 +776,12 @@ export default function ServerConsole() {
               <article>
                 <span>Đã hoàn tất</span>
                 <strong>{completedCommands.length}</strong>
-                <small>Tổng {commands.length} lệnh đã ghi nhận</small>
+                <small>
+                  Tổng {commands.length} lệnh{failedCommands.length ? ` · ${failedCommands.length} thất bại` : ''}
+                </small>
               </article>
               <article>
-                <span>Tỷ lệ hoàn tất</span>
+                <span>Tỷ lệ thành công</span>
                 <strong>
                   {commands.length
                     ? `${Math.round((completedCommands.length / commands.length) * 100)}%`
@@ -787,16 +801,18 @@ export default function ServerConsole() {
               </div>
               {commands.slice(0, 20).map((item) => {
                 const st = commandTone(item.status);
+                const targetHost = item.hostname || hostById[item.client_id];
+                const issuer = item.issued_by || item.parameter?.operator || 'admin';
                 return (
                   <div className="connection-row command-row" key={item.command_id}>
                     <strong className="command-code">
                       <Icon name="terminal" size={14} />
                       {item.command_type}
                     </strong>
-                    <span>{item.hostname || item.client_id}</span>
-                    <span>{item.issued_by || 'admin'}</span>
-                    <span className="mono">{formatRelativeTime(item.created_at)}</span>
-                    <span className={`queue-status ${st.tone}`}>
+                    <span title={item.client_id}>{targetHost ? `${targetHost}` : item.client_id}</span>
+                    <span>{issuer}</span>
+                    <span className="mono">{formatRelativeTime(item.finished_at || item.created_at)}</span>
+                    <span className={`queue-status ${st.tone}`} title={item.result_message || st.label}>
                       <i></i>
                       {st.label}
                     </span>

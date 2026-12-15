@@ -30,6 +30,7 @@ export default function ScreenMonitor() {
   const [selectedClient, setSelectedClient] = useState(null);
   const [session, setSession] = useState(null);
   const [isScreenExpanded, setIsScreenExpanded] = useState(false);
+  const [isNativeZoom, setIsNativeZoom] = useState(false);
   const [showToolsPanel, setShowToolsPanel] = useState(false);
   const [frameSize, setFrameSize] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -65,6 +66,7 @@ export default function ScreenMonitor() {
       setMessage(`Phiên đã đóng: ${remoteSessionClosed.reason || 'đã kết thúc'}`);
       setSession(null);
       setIsScreenExpanded(false);
+      setIsNativeZoom(false);
       setShowToolsPanel(false);
       setFrameSize(null);
       setFileListing(null);
@@ -82,6 +84,7 @@ export default function ScreenMonitor() {
   const openSession = async (client) => {
     setSelectedClient(client);
     setIsScreenExpanded(false);
+    setIsNativeZoom(false);
     setShowToolsPanel(false);
     setFrameSize(null);
     setLoading(true);
@@ -114,6 +117,7 @@ export default function ScreenMonitor() {
       await stopRemoteSession(session.session_id, csrfToken);
       setSession(null);
       setIsScreenExpanded(false);
+      setIsNativeZoom(false);
       setShowToolsPanel(false);
       setFrameSize(null);
       setFileListing(null);
@@ -371,6 +375,16 @@ export default function ScreenMonitor() {
               <div className="remote-header-actions">
                 <button
                   type="button"
+                  className={`secondary-button remote-expand-button${isNativeZoom ? ' active' : ''}`}
+                  onClick={() => setIsNativeZoom((zoom) => !zoom)}
+                  disabled={!frame}
+                  title="Xem đúng kích thước pixel gốc 1:1 (cuộn để xem chi tiết chữ nhỏ)"
+                >
+                  <Icon name="search" size={14} />
+                  {isNativeZoom ? 'Vừa khung' : 'Zoom 1:1'}
+                </button>
+                <button
+                  type="button"
                   className={`secondary-button remote-expand-button${showToolsPanel ? ' active' : ''}`}
                   onClick={() => setShowToolsPanel((visible) => !visible)}
                 >
@@ -392,7 +406,7 @@ export default function ScreenMonitor() {
               </div>
             </header>
             <div className="remote-access-body">
-              <div className="remote-live-view">
+              <div className={`remote-live-view${isNativeZoom ? ' native-zoom' : ''}`}>
                 {frame ? (
                   <img
                     src={`data:image/jpeg;base64,${frame.frame}`}

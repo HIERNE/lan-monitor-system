@@ -136,7 +136,7 @@ class ClientAgentWindow:
             disk = float(psutil.disk_usage(disk_root).percent)
             used_gib = vm.used / (1024 ** 3)
             total_gib = vm.total / (1024 ** 3)
-            ram_text = f"{used_gib:.1f} GiB / {total_gib:.1f} GiB"
+            ram_text = f"{used_gib:.1f} GB / {total_gib:.1f} GB"
         except Exception:
             cpu = ram = disk = 0.0
             ram_text = "—"
